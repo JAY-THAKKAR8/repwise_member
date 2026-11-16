@@ -1,0 +1,199 @@
+import 'package:flutter/material.dart';
+import '../../../core/api_error.dart';
+import '../../../staff_api_client.dart';
+import '../../../theme.dart';
+import '../../../widgets/common.dart';
+import '../staff_session.dart';
+
+/// Branch list + add/edit. A trial-plan gym is capped at 1 active branch and an
+/// extra branch may require payment (/branches returns `paymentRequired` in
+/// that case) — handled here by opening the payment link externally rather than
+/// building a native Razorpay checkout.
+class BranchesTab extends StatefulWidget {
+  const BranchesTab({super.key});
+  @override
+  State<BranchesTab> createState() => _BranchesTabState();
+}
+
+class _BranchesTabState extends State<BranchesTab> {
+  List<dynamic> _items = [];
+  String? _error;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/branches');
+      if (mounted) setState(() => _items = (r['items'] as List?) ?? []);
+    } on ApiError catch (e) {
+      if (!mounted) return;
+      if (_items.isEmpty) {
+        setState(() => _error = e.message);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _openForm([Map<String, dynamic>? branch]) async {
+    final canWrite = StaffSession.instance.can('settings.write');
+    if (!canWrite) return;
+    final changed = await showDialog<bool>(context: context, builder: (context) => _BranchFormDialog(branch: branch));
+    if (changed == true) _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    if (_loading && _items.isEmpty && _error == null) return const Center(child: CircularProgressIndicator());
+    if (_error != null && _items.isEmpty) return Center(child: Text(_error!, style: TextStyle(color: c.danger)));
+    return Scaffold(
+      floatingActionButton: StaffSession.instance.can('settings.write') ? FloatingActionButton(heroTag: 'branches-fab', onPressed: () => _openForm(), child: const Icon(Icons.add)) : null,
+      body: Column(
+        children: [
+          if (_loading) const LinearProgressIndicator(minHeight: 2),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: _load,
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: _items.isEmpty
+                    ? const [EmptyRow('No branches yet.')]
+                    : _items.map((b) {
+                        final m = (b as Map).cast<String, dynamic>();
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: ListTile(
+                            title: Text(m['name']?.toString() ?? ''),
+                            subtitle: Text('${m['city'] ?? ''} · ${m['invoicePrefix'] ?? ''}${m['active'] == false ? ' · inactive' : ''}'),
+                            onTap: () => _openForm(m),
+                          ),
+                        );
+                      }).toList(),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BranchFormDialog extends StatefulWidget {
+  final Map<String, dynamic>? branch;
+  const _BranchFormDialog({this.branch});
+  @override
+  State<_BranchFormDialog> createState() => _BranchFormDialogState();
+}
+
+class _BranchFormDialogState extends State<_BranchFormDialog> {
+  late final _nameCtrl = TextEditingController(text: widget.branch?['name']?.toString() ?? '');
+  late final _cityCtrl = TextEditingController(text: widget.branch?['city']?.toString() ?? '');
+  late final _addressCtrl = TextEditingController(text: widget.branch?['address']?.toString() ?? '');
+  late final _phoneCtrl = TextEditingController(text: widget.branch?['phone']?.toString() ?? '');
+  late final _prefixCtrl = TextEditingController(text: widget.branch?['invoicePrefix']?.toString() ?? '');
+  late bool _active = widget.branch?['active'] != false;
+  String? _error;
+  bool _saving = false;
+
+  Future<void> _save() async {
+    setState(() {
+      _error = null;
+      _saving = true;
+    });
+    final body = {
+      'name': _nameCtrl.text.trim(),
+      'city': _cityCtrl.text.trim(),
+      'address': _addressCtrl.text.trim(),
+      'phone': _phoneCtrl.text.trim(),
+      'invoicePrefix': _prefixCtrl.text.trim().toUpperCase(),
+      'active': _active,
+    };
+    try {
+      final Map<String, dynamic> r;
+      if (widget.branch != null) {
+        r = await StaffApiClient.instance.patch('/branches/${widget.branch!['_id']}', body);
+      } else {
+        r = await StaffApiClient.instance.post('/branches', body);
+      }
+      if (r['paymentRequired'] == true) {
+        setState(() => _error = 'Adding this branch needs payment — finish that from the web portal, then it will appear here.');
+        return;
+      }
+      if (mounted) Navigator.of(context).pop(true);
+    } on ApiError catch (e) {
+      setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Dialog(
+      // Without these, Material 3 tints the dialog surface toward the input
+      // fields' own fill color, so the border/label contrast washes out.
+      backgroundColor: c.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(RepwiseRadius.lg)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(widget.branch != null ? 'Edit branch' : 'New branch', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 20),
+                TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Name')),
+                const SizedBox(height: 12),
+                TextField(controller: _cityCtrl, decoration: const InputDecoration(labelText: 'City')),
+                const SizedBox(height: 12),
+                TextField(controller: _addressCtrl, decoration: const InputDecoration(labelText: 'Address')),
+                const SizedBox(height: 12),
+                TextField(controller: _phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone')),
+                const SizedBox(height: 12),
+                TextField(controller: _prefixCtrl, textCapitalization: TextCapitalization.characters, decoration: const InputDecoration(labelText: 'Invoice prefix')),
+                const SizedBox(height: 4),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('Active'), value: _active, onChanged: (v) => setState(() => _active = v)),
+                if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: TextStyle(color: c.danger, fontSize: 13))),
+                const SizedBox(height: 20),
+                Row(children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(side: BorderSide(color: c.lineStrong)),
+                      onPressed: _saving ? null : () => Navigator.pop(context),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: _saving ? null : _save,
+                      child: _saving ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Save'),
+                    ),
+                  ),
+                ]),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
