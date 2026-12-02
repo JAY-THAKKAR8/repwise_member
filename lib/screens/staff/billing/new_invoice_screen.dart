@@ -1,135 +1,140 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
-import '../../../core/api_error.dart';
-import '../../../staff_api_client.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../theme.dart';
+import 'new_invoice_cubit.dart';
+import 'new_invoice_repository.dart';
 import 'record_payment_screen.dart' show billingMethods;
 
 class _Line {
   final descCtrl = TextEditingController();
   final qtyCtrl = TextEditingController(text: '1');
   final priceCtrl = TextEditingController(text: '0');
+
+  void dispose() {
+    descCtrl.dispose();
+    qtyCtrl.dispose();
+    priceCtrl.dispose();
+  }
 }
 
 /// Ad-hoc invoice (supplements, PT add-on, locker, etc) — POST /billing/invoices.
-class NewInvoiceScreen extends StatefulWidget {
-  const NewInvoiceScreen({super.key});
+class NewInvoiceScreen extends StatelessWidget {
+  final NewInvoiceRepository repository;
+  const NewInvoiceScreen({super.key, this.repository = const NewInvoiceRepository()});
+
   @override
-  State<NewInvoiceScreen> createState() => _NewInvoiceScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => NewInvoiceCubit(repository),
+      child: const _NewInvoiceView(),
+    );
+  }
 }
 
-class _NewInvoiceScreenState extends State<NewInvoiceScreen> {
+class _NewInvoiceView extends StatefulWidget {
+  const _NewInvoiceView();
+  @override
+  State<_NewInvoiceView> createState() => _NewInvoiceViewState();
+}
+
+// Line-item controllers and the search box's controller live here (free text
+// can't live cheaply in Equatable state) — but their list length just follows
+// NewInvoiceCubit's lineCount, and this never calls setState.
+class _NewInvoiceViewState extends State<_NewInvoiceView> {
   final _searchCtrl = TextEditingController();
-  List<dynamic> _results = [];
-  Map<String, dynamic>? _member;
-  Timer? _debounce;
-  final List<_Line> _lines = [_Line()];
   final _paymentCtrl = TextEditingController();
-  String _method = 'cash';
-  String? _error;
-  bool _saving = false;
+  final List<_Line> _lines = [_Line()];
 
-  void _onSearchChanged(String q) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 300), () => _search(q));
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    _paymentCtrl.dispose();
+    for (final l in _lines) {
+      l.dispose();
+    }
+    super.dispose();
   }
 
-  Future<void> _search(String q) async {
-    if (q.trim().isEmpty) {
-      setState(() => _results = []);
-      return;
+  void _syncLines(int lineCount) {
+    while (_lines.length < lineCount) {
+      _lines.add(_Line());
     }
-    try {
-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/members/search', query: {'q': q.trim()});
-      if (mounted) setState(() => _results = (r['items'] as List?) ?? []);
-    } on ApiError catch (_) {}
   }
 
-  Future<void> _save() async {
-    if (_member == null) {
-      setState(() => _error = 'Pick a member');
-      return;
-    }
-    setState(() {
-      _error = null;
-      _saving = true;
-    });
-    try {
-      final body = <String, dynamic>{
-        'memberId': _member!['_id'],
-        'lines': _lines
-            .where((l) => l.descCtrl.text.trim().isNotEmpty)
-            .map((l) => {
-                  'description': l.descCtrl.text.trim(),
-                  'qty': int.tryParse(l.qtyCtrl.text) ?? 1,
-                  'unitPrice': ((double.tryParse(l.priceCtrl.text) ?? 0) * 100).round(),
-                })
-            .toList(),
-      };
-      final payAmount = double.tryParse(_paymentCtrl.text) ?? 0;
-      if (payAmount > 0) body['payment'] = {'amount': (payAmount * 100).round(), 'method': _method};
-      await StaffApiClient.instance.post('/billing/invoices', body);
-      if (mounted) Navigator.of(context).pop(true);
-    } on ApiError catch (e) {
-      setState(() => _error = e.message);
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+  Future<void> _save(BuildContext context) async {
+    final cubit = context.read<NewInvoiceCubit>();
+    final lines = _lines
+        .where((l) => l.descCtrl.text.trim().isNotEmpty)
+        .map((l) => {
+              'description': l.descCtrl.text.trim(),
+              'qty': int.tryParse(l.qtyCtrl.text) ?? 1,
+              'unitPrice': ((double.tryParse(l.priceCtrl.text) ?? 0) * 100).round(),
+            })
+        .toList();
+    await cubit.save(lines: lines, paymentText: _paymentCtrl.text);
+    if (mounted && cubit.state.done) Navigator.of(context).pop(true);
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Scaffold(
-      appBar: AppBar(title: const Text('New invoice')),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (_member == null) ...[
-              TextField(controller: _searchCtrl, onChanged: _onSearchChanged, decoration: const InputDecoration(labelText: 'Search member', prefixIcon: Icon(Icons.search))),
-              ..._results.map((r) {
-                final m = (r as Map).cast<String, dynamic>();
-                return ListTile(title: Text(m['name']?.toString() ?? ''), subtitle: Text(m['phone']?.toString() ?? ''), onTap: () => setState(() => _member = m));
-              }),
-            ] else
-              ListTile(
-                title: Text(_member!['name']?.toString() ?? ''),
-                subtitle: Text(_member!['phone']?.toString() ?? ''),
-                trailing: TextButton(onPressed: () => setState(() => _member = null), child: const Text('Change')),
-              ),
-            const Divider(height: 24),
-            Text('Line items', style: Theme.of(context).textTheme.titleMedium),
-            ..._lines.map((l) => Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Row(children: [
-                    Expanded(flex: 3, child: TextField(controller: l.descCtrl, decoration: const InputDecoration(labelText: 'Description'))),
-                    const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: l.qtyCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Qty'))),
-                    const SizedBox(width: 8),
-                    Expanded(flex: 2, child: TextField(controller: l.priceCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Price ₹'))),
-                  ]),
-                )),
-            TextButton(onPressed: () => setState(() => _lines.add(_Line())), child: const Text('+ Add line')),
-            const Divider(height: 24),
-            TextField(controller: _paymentCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Payment collected now (₹, optional)')),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              initialValue: _method,
-              decoration: const InputDecoration(labelText: 'Method'),
-              items: billingMethods.map((m) => DropdownMenuItem(value: m, child: Text(m.toUpperCase()))).toList(),
-              onChanged: (v) => setState(() => _method = v ?? _method),
+    return BlocBuilder<NewInvoiceCubit, NewInvoiceState>(
+      builder: (context, state) {
+        final cubit = context.read<NewInvoiceCubit>();
+        _syncLines(state.lineCount);
+        return Scaffold(
+          appBar: AppBar(title: const Text('New invoice')),
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (state.member == null) ...[
+                  TextField(controller: _searchCtrl, onChanged: cubit.searchChanged, decoration: const InputDecoration(labelText: 'Search member', prefixIcon: Icon(Icons.search))),
+                  ...state.results.map((r) {
+                    final m = (r as Map).cast<String, dynamic>();
+                    return ListTile(title: Text(m['name']?.toString() ?? ''), subtitle: Text(m['phone']?.toString() ?? ''), onTap: () => cubit.pickMember(m));
+                  }),
+                ] else
+                  ListTile(
+                    title: Text(state.member!['name']?.toString() ?? ''),
+                    subtitle: Text(state.member!['phone']?.toString() ?? ''),
+                    trailing: TextButton(onPressed: cubit.clearMember, child: const Text('Change')),
+                  ),
+                const Divider(height: 24),
+                Text('Line items', style: Theme.of(context).textTheme.titleMedium),
+                for (var i = 0; i < state.lineCount; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(children: [
+                      Expanded(flex: 3, child: TextField(controller: _lines[i].descCtrl, decoration: const InputDecoration(labelText: 'Description'))),
+                      const SizedBox(width: 8),
+                      Expanded(child: TextField(controller: _lines[i].qtyCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Qty'))),
+                      const SizedBox(width: 8),
+                      Expanded(flex: 2, child: TextField(controller: _lines[i].priceCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Price ₹'))),
+                    ]),
+                  ),
+                TextButton(onPressed: cubit.addLine, child: const Text('+ Add line')),
+                const Divider(height: 24),
+                TextField(controller: _paymentCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Payment collected now (₹, optional)')),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: state.method,
+                  decoration: const InputDecoration(labelText: 'Method'),
+                  items: billingMethods.map((m) => DropdownMenuItem(value: m, child: Text(m.toUpperCase()))).toList(),
+                  onChanged: (v) => cubit.setMethod(v ?? state.method),
+                ),
+                if (state.error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(state.error!, style: TextStyle(color: c.danger))),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  onPressed: state.saving ? null : () => _save(context),
+                  child: state.saving ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Create invoice'),
+                ),
+              ],
             ),
-            if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: TextStyle(color: c.danger))),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: _saving ? null : _save,
-              child: _saving ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Create invoice'),
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }

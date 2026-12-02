@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import '../../../core/api_error.dart';
-import '../../../staff_api_client.dart';
+import 'membership_actions_repository.dart';
 
 const paymentMethodsShort = ['cash', 'upi', 'card', 'bank'];
 
 /// Freeze / unfreeze / cancel a membership (memberships.ts, mounted at /memberships).
-/// Returns true if something changed.
-Future<bool> showMembershipActionDialog(BuildContext context, {required String membershipId, required String status}) async {
+/// Returns true if something changed. A stateless dialog sequence (no setState
+/// of its own, bar one dropdown's local StatefulBuilder) — not a screen, so no
+/// Cubit; the network calls go through MembershipActionsRepository for consistency.
+Future<bool> showMembershipActionDialog(BuildContext context, {required String membershipId, required String status, MembershipActionsRepository repository = const MembershipActionsRepository()}) async {
   final action = await showDialog<String>(
     context: context,
     builder: (context) => SimpleDialog(
@@ -22,7 +24,7 @@ Future<bool> showMembershipActionDialog(BuildContext context, {required String m
 
   if (action == 'unfreeze') {
     try {
-      await StaffApiClient.instance.post('/memberships/$membershipId/unfreeze');
+      await repository.unfreeze(membershipId);
       return true;
     } on ApiError catch (e) {
       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
@@ -56,7 +58,7 @@ Future<bool> showMembershipActionDialog(BuildContext context, {required String m
     );
     if (confirmed != true) return false;
     try {
-      await StaffApiClient.instance.post('/memberships/$membershipId/freeze', {'from': fromCtrl.text.trim(), 'to': toCtrl.text.trim(), 'reason': reasonCtrl.text.trim()});
+      await repository.freeze(membershipId, from: fromCtrl.text.trim(), to: toCtrl.text.trim(), reason: reasonCtrl.text.trim());
       return true;
     } on ApiError catch (e) {
       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
@@ -97,10 +99,9 @@ Future<bool> showMembershipActionDialog(BuildContext context, {required String m
   );
   if (confirmed != true || reasonCtrl.text.trim().length < 3) return false;
   try {
-    final body = <String, dynamic>{'reason': reasonCtrl.text.trim()};
     final refundAmount = double.tryParse(refundCtrl.text) ?? 0;
-    if (refundAmount > 0) body['refund'] = {'amount': (refundAmount * 100).round(), 'method': method};
-    await StaffApiClient.instance.post('/memberships/$membershipId/cancel', body);
+    final refund = refundAmount > 0 ? {'amount': (refundAmount * 100).round(), 'method': method} : null;
+    await repository.cancel(membershipId, reason: reasonCtrl.text.trim(), refund: refund);
     return true;
   } on ApiError catch (e) {
     if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));

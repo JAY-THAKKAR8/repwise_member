@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../../../core/api_error.dart';
 import '../../../format.dart';
-import '../../../staff_api_client.dart';
 import '../../../theme.dart';
 import '../../../widgets/common.dart';
+import 'credit_note_detail_cubit.dart';
+import 'credit_note_detail_repository.dart';
 import 'invoice_detail_screen.dart';
 
 String _inr2(num paise) => inr(paise / 100);
@@ -14,45 +15,39 @@ String _inr2(num paise) => inr(paise / 100);
 /// IGST breakdown, refund line, footer, Send-on-WhatsApp + Open-invoice
 /// actions. All fields (gymSnapshot/memberSnapshot/amount/refund) are already
 /// embedded on the credit note document (billing.ts GET /credit-notes/:id).
-class CreditNoteDetailScreen extends StatefulWidget {
+class CreditNoteDetailScreen extends StatelessWidget {
   final String creditNoteId;
   const CreditNoteDetailScreen({super.key, required this.creditNoteId});
+
   @override
-  State<CreditNoteDetailScreen> createState() => _CreditNoteDetailScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => CreditNoteDetailCubit(const CreditNoteDetailRepository(), creditNoteId)..load(),
+      child: const _CreditNoteDetailView(),
+    );
+  }
 }
 
-class _CreditNoteDetailScreenState extends State<CreditNoteDetailScreen> {
-  Map<String, dynamic>? _data;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/billing/credit-notes/${widget.creditNoteId}');
-      if (mounted) setState(() => _data = r);
-    } on ApiError catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    }
-  }
+class _CreditNoteDetailView extends StatelessWidget {
+  const _CreditNoteDetailView();
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final data = _data;
-    return Scaffold(
-      backgroundColor: c.bg,
-      body: SafeArea(
-        child: _error != null
-            ? Center(child: Text(_error!, style: TextStyle(color: c.danger)))
-            : data == null
-                ? const Center(child: CircularProgressIndicator())
-                : _body(context, data),
-      ),
+    return BlocBuilder<CreditNoteDetailCubit, CreditNoteDetailState>(
+      builder: (context, state) {
+        final data = state.data;
+        return Scaffold(
+          backgroundColor: c.bg,
+          body: SafeArea(
+            child: state.error != null
+                ? Center(child: Text(state.error!, style: TextStyle(color: c.danger)))
+                : data == null
+                    ? const Center(child: CircularProgressIndicator())
+                    : _body(context, data),
+          ),
+        );
+      },
     );
   }
 

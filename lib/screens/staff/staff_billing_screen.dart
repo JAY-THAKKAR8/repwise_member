@@ -5,6 +5,7 @@ import 'billing/dues_tab.dart';
 import 'billing/invoices_tab.dart';
 import 'billing/new_invoice_screen.dart';
 import 'billing/receipts_tab.dart';
+import 'reports/export_screen.dart';
 
 /// Payments — mirrors the mockup: bold header + "Collect" pill button, pill
 /// segmented tabs (Ledger/Dues/Receipts). apps/api's billing.ts in full
@@ -37,6 +38,12 @@ class _StaffBillingScreenState extends State<StaffBillingScreen> {
                   ],
                 ),
               ),
+              IconButton(
+                tooltip: 'Export GST ledger',
+                icon: const Icon(Icons.file_download_outlined),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ExportScreen())),
+              ),
+              const SizedBox(width: 4),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(minimumSize: const Size(0, 44)),
                 onPressed: () async {

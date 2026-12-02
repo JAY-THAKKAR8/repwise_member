@@ -1,72 +1,70 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
-import '../../../core/api_error.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../format.dart';
-import '../../../staff_api_client.dart';
 import '../../../theme.dart';
 import '../../../widgets/common.dart';
+import '../equipment/equipment_detail_screen.dart';
 import '../plans/plans_screen.dart' show planColorSwatches;
+import '../staff_session.dart';
 import 'export_screen.dart';
+import 'reports_cubit.dart';
+import 'reports_repository.dart';
 
 const _methodColors = {'upi': Color(0xFF6B3FA0), 'cash': RepwiseColors.lime, 'card': Color(0xFF17101F), 'bank': Color(0xFF2453FF)};
 const _weekdayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-const _rangeOptions = {'7 days': 7, 'This month': 30, 'Last month': 60};
 
 /// Analytics dashboard (GET /insights/reports) — mirrors the mockup: PillTabs
 /// date range, a dark Revenue hero + 3 KPI cards, Collections-by-day and Busy-
 /// hours bar charts, a Payment-methods breakdown, plus plan-mix/lead-funnel
 /// extras. A link to the downloadable reports picker sits in the app bar.
-class ReportsScreen extends StatefulWidget {
+/// Bloc/Cubit-converted.
+class ReportsScreen extends StatelessWidget {
   const ReportsScreen({super.key});
+
   @override
-  State<ReportsScreen> createState() => _ReportsScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => ReportsCubit(const ReportsRepository())..load(),
+      child: const _ReportsView(),
+    );
+  }
 }
 
-class _ReportsScreenState extends State<ReportsScreen> {
-  Map<String, dynamic>? _data;
-  String? _error;
-  bool _loading = true;
-  int _rangeTab = 1;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    if (!mounted) return;
-    setState(() => _loading = true);
-    try {
-      final days = _rangeOptions.values.elementAt(_rangeTab);
-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/insights/reports', query: {'days': days});
-      if (mounted) setState(() => _data = r);
-    } on ApiError catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
+class _ReportsView extends StatelessWidget {
+  const _ReportsView();
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Reports'),
-        actions: [IconButton(icon: const Icon(Icons.file_download_outlined), tooltip: 'Export', onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ExportScreen())))],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(child: Text(_error!, style: TextStyle(color: c.danger)))
-              : _body(context, _data!),
+    return BlocConsumer<ReportsCubit, ReportsState>(
+      listenWhen: (prev, next) => prev.snackbarError != next.snackbarError && next.snackbarError != null,
+      listener: (context, state) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.snackbarError!)));
+        context.read<ReportsCubit>().clearSnackbarError();
+      },
+      builder: (context, state) {
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('Reports'),
+            actions: [IconButton(icon: const Icon(Icons.file_download_outlined), tooltip: 'Export', onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ExportScreen())))],
+          ),
+          body: state.loading && state.firstLoad
+              ? const Center(child: CircularProgressIndicator())
+              : state.error != null && state.firstLoad
+                  ? Center(child: Text(state.error!, style: TextStyle(color: c.danger)))
+                  : Column(children: [
+                      if (state.loading) const LinearProgressIndicator(minHeight: 2),
+                      Expanded(child: _body(context, c, state)),
+                    ]),
+        );
+      },
     );
   }
 
-  Widget _body(BuildContext context, Map<String, dynamic> d) {
-    final c = context.colors;
+  Widget _body(BuildContext context, RepwiseColorSet c, ReportsState state) {
+    final cubit = context.read<ReportsCubit>();
+    final d = state.data!;
     final revenue = (d['revenue'] as List?) ?? [];
     final planMix = (d['planMix'] as List?) ?? [];
     final funnel = (d['funnel'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -80,38 +78,45 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final maxSource = bySource.values.fold<num>(1, (m, v) => (v as num) > m ? v : m);
 
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: cubit.load,
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          PillTabs(labels: _rangeOptions.keys.toList(), selected: _rangeTab, onChanged: (i) {
-            setState(() => _rangeTab = i);
-            _load();
-          }),
+          if (StaffSession.instance.branches.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: PillTabs(labels: const ['This branch', 'All branches'], selected: state.allBranches ? 1 : 0, onChanged: (i) => cubit.setAllBranches(i == 1)),
+            ),
+          PillTabs(labels: reportsRangeOptions.keys.toList(), selected: state.rangeTab, onChanged: cubit.setRangeTab),
           const SizedBox(height: 16),
-          Row(children: [
-            Expanded(
-              child: GradientHeroCard(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Revenue', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 12)),
-                    const SizedBox(height: 6),
-                    Text(inr(((d['totalRevenue'] ?? 0) as num) / 100), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-                  ],
+          IntrinsicHeight(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Expanded(
+                child: GradientHeroCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text('Revenue', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 12)),
+                      const SizedBox(height: 6),
+                      Text(inr(((d['totalRevenue'] ?? 0) as num) / 100), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(child: MetricTile(label: 'Net profit', value: inr(((d['netProfit'] ?? 0) as num) / 100), icon: Icons.savings_outlined, tint: c.ok, footer: 'after ${inr(((d['totalExpenses'] ?? 0) as num) / 100)} expenses')),
-          ]),
+              const SizedBox(width: 10),
+              Expanded(child: MetricTile(label: 'Net profit', value: inr(((d['netProfit'] ?? 0) as num) / 100), icon: Icons.savings_outlined, tint: c.ok, footer: 'after ${inr(((d['totalExpenses'] ?? 0) as num) / 100)} expenses')),
+            ]),
+          ),
           const SizedBox(height: 10),
-          Row(children: [
-            Expanded(child: MetricTile(label: 'New members', value: '${d['newMembers'] ?? 0}', icon: Icons.person_add_alt_outlined)),
-            const SizedBox(width: 10),
-            Expanded(child: MetricTile(label: 'Renewal rate', value: renewal['rate'] != null ? '${(((renewal['rate'] as num) * 100)).round()}%' : '—', icon: Icons.autorenew, tint: c.ok)),
-          ]),
+          IntrinsicHeight(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Expanded(child: MetricTile(label: 'New members', value: '${d['newMembers'] ?? 0}', icon: Icons.person_add_alt_outlined)),
+              const SizedBox(width: 10),
+              Expanded(child: MetricTile(label: 'Renewal rate', value: renewal['rate'] != null ? '${(((renewal['rate'] as num) * 100)).round()}%' : '—', icon: Icons.autorenew, tint: c.ok)),
+            ]),
+          ),
           const SizedBox(height: 20),
           _chartCard(
             context,
@@ -274,9 +279,87 @@ class _ReportsScreenState extends State<ReportsScreen> {
             const SizedBox(height: 16),
             _chartCard(context, 'Lead funnel', Wrap(spacing: 8, runSpacing: 8, children: funnel.entries.map((e) => Chip(label: Text('${e.key}: ${e.value}'))).toList())),
           ],
+          if (StaffSession.instance.can('equipment.read') && d['equipment'] != null) ..._equipmentSection(context, c, (d['equipment'] as Map).cast<String, dynamic>()),
         ],
       ),
     );
+  }
+
+  List<Widget> _equipmentSection(BuildContext context, RepwiseColorSet c, Map<String, dynamic> eq) {
+    final repairSpend = (eq['repairSpend'] as List?) ?? [];
+    final dueForService = (eq['dueForService'] as List?) ?? [];
+    final expiringSoon = (eq['expiringSoon'] as List?) ?? [];
+    final maxSpend = repairSpend.fold<double>(1, (m, r) => ((r as Map)['amount'] as num) > m ? (r['amount'] as num).toDouble() : m);
+    return [
+      const SizedBox(height: 16),
+      _chartCard(
+        context,
+        'Equipment repair spend',
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Asset value ${inr(((eq['assetValue'] ?? 0) as num) / 100)} · this month ${inr(((eq['thisMonthRepairSpend'] ?? 0) as num) / 100)}',
+              style: TextStyle(color: c.muted, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 120,
+              child: repairSpend.isEmpty
+                  ? Center(child: Text('No repair spend in this period.', style: TextStyle(color: c.muted)))
+                  : BarChart(BarChartData(
+                      alignment: BarChartAlignment.spaceAround,
+                      gridData: const FlGridData(show: false),
+                      titlesData: const FlTitlesData(show: false),
+                      borderData: FlBorderData(show: false),
+                      barGroups: repairSpend.asMap().entries.map((e) {
+                        final amount = ((e.value as Map)['amount'] as num).toDouble();
+                        return BarChartGroupData(x: e.key, barRods: [BarChartRodData(toY: amount / maxSpend * 100, color: c.warn, width: 6, borderRadius: BorderRadius.circular(3))]);
+                      }).toList(),
+                    )),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 16),
+      _chartCard(
+        context,
+        'Due for service',
+        dueForService.isEmpty
+            ? const EmptyRow('Nothing due soon.')
+            : Column(
+                children: dueForService.map((e) {
+                  final m = (e as Map).cast<String, dynamic>();
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text(m['name']?.toString() ?? ''),
+                    trailing: Text(formatDate(m['date'] as String?), style: TextStyle(color: c.muted)),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => EquipmentDetailScreen(id: m['_id'].toString()))),
+                  );
+                }).toList(),
+              ),
+      ),
+      const SizedBox(height: 16),
+      _chartCard(
+        context,
+        'Warranty / AMC expiring',
+        expiringSoon.isEmpty
+            ? const EmptyRow('Nothing expiring soon.')
+            : Column(
+                children: expiringSoon.map((e) {
+                  final m = (e as Map).cast<String, dynamic>();
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text('${m['name'] ?? ''} · ${m['kind'] == 'warranty' ? 'Warranty' : 'AMC'}'),
+                    trailing: Text(formatDate(m['date'] as String?), style: TextStyle(color: c.muted)),
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => EquipmentDetailScreen(id: m['_id'].toString()))),
+                  );
+                }).toList(),
+              ),
+      ),
+    ];
   }
 
   Widget _chartCard(BuildContext context, String title, Widget child) {

@@ -20,6 +20,7 @@ class ReceiptsTab extends StatefulWidget {
 
 class _ReceiptsTabState extends State<ReceiptsTab> {
   DateTime _date = DateTime.now();
+  String _q = '';
   List<dynamic> _items = [];
   Map<String, dynamic> _byMethod = {};
   Map<String, dynamic> _byStaff = {};
@@ -49,7 +50,7 @@ class _ReceiptsTabState extends State<ReceiptsTab> {
       _error = null;
     });
     try {
-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/billing/payments', query: {'from': _dateStr, 'to': _dateStr});
+      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/billing/payments', query: {'from': _dateStr, 'to': _dateStr, 'q': _q});
       if (mounted) {
         setState(() {
           _items = (r['items'] as List?) ?? [];
@@ -95,6 +96,16 @@ class _ReceiptsTabState extends State<ReceiptsTab> {
               _load();
             }
           },
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: TextField(
+            decoration: const InputDecoration(hintText: 'Search member, invoice or reference…', prefixIcon: Icon(Icons.search), isDense: true),
+            onChanged: (v) {
+              _q = v;
+              _load();
+            },
+          ),
         ),
         const Divider(height: 1),
         Expanded(

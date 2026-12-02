@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
-import '../../../core/api_error.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../format.dart';
-import '../../../staff_api_client.dart';
 import '../../../theme.dart';
 import '../../../widgets/common.dart';
+import 'equipment_detail_cubit.dart';
+import 'equipment_detail_repository.dart';
 import 'equipment_screen.dart' show equipmentCategoryLabels, equipmentStatuses;
 
 const serviceTypes = ['routine_service', 'repair', 'inspection', 'warranty_claim'];
@@ -12,40 +13,24 @@ const serviceTypes = ['routine_service', 'repair', 'inspection', 'warranty_claim
 /// code · location, status pill), Log service / Mark under repair actions,
 /// a detail-row card, and a service-history list with a type chip + spend.
 /// Backed by equipment.ts GET/PATCH /:id, POST /:id/service, POST /:id/status.
-class EquipmentDetailScreen extends StatefulWidget {
+class EquipmentDetailScreen extends StatelessWidget {
   final String id;
   const EquipmentDetailScreen({super.key, required this.id});
+
   @override
-  State<EquipmentDetailScreen> createState() => _EquipmentDetailScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => EquipmentDetailCubit(const EquipmentDetailRepository(), id)..load(),
+      child: const _EquipmentDetailView(),
+    );
+  }
 }
 
-class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
-  Map<String, dynamic>? _equipment;
-  List<dynamic> _logs = [];
-  String? _error;
-  bool _changed = false;
+class _EquipmentDetailView extends StatelessWidget {
+  const _EquipmentDetailView();
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/equipment/${widget.id}');
-      if (mounted) {
-        setState(() {
-          _equipment = (r['equipment'] as Map).cast<String, dynamic>();
-          _logs = (r['serviceLogs'] as List?) ?? [];
-        });
-      }
-    } on ApiError catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    }
-  }
-
-  Future<void> _markUnderRepair() async {
+  Future<void> _markUnderRepair(BuildContext context) async {
+    final cubit = context.read<EquipmentDetailCubit>();
     final reasonCtrl = TextEditingController();
     final confirmed = await showDialog<bool>(
       context: context,
@@ -59,16 +44,11 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
       ),
     );
     if (confirmed != true || reasonCtrl.text.trim().length < 3) return;
-    try {
-      await StaffApiClient.instance.post('/equipment/${widget.id}/status', {'status': 'under_maintenance', 'reason': reasonCtrl.text.trim()});
-      _changed = true;
-      _load();
-    } on ApiError catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    }
+    await cubit.setStatus('under_maintenance', reasonCtrl.text.trim());
   }
 
-  Future<void> _changeStatus() async {
+  Future<void> _changeStatus(BuildContext context) async {
+    final cubit = context.read<EquipmentDetailCubit>();
     String? status;
     final reasonCtrl = TextEditingController();
     final result = await showDialog<bool>(
@@ -96,16 +76,11 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
       ),
     );
     if (result != true || status == null || reasonCtrl.text.trim().length < 3) return;
-    try {
-      await StaffApiClient.instance.post('/equipment/${widget.id}/status', {'status': status, 'reason': reasonCtrl.text.trim()});
-      _changed = true;
-      _load();
-    } on ApiError catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    }
+    await cubit.setStatus(status!, reasonCtrl.text.trim());
   }
 
-  Future<void> _logService({bool reportOnly = false}) async {
+  Future<void> _logService(BuildContext context, {bool reportOnly = false}) async {
+    final cubit = context.read<EquipmentDetailCubit>();
     final descCtrl = TextEditingController();
     final costCtrl = TextEditingController(text: '0');
     String type = reportOnly ? 'inspection' : 'routine_service';
@@ -141,34 +116,31 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
       ),
     );
     if (result != true || descCtrl.text.trim().length < 2) return;
-    try {
-      await StaffApiClient.instance.post('/equipment/${widget.id}/service', {
-        'type': type,
-        'description': descCtrl.text.trim(),
-        'cost': reportOnly ? 0 : ((double.tryParse(costCtrl.text) ?? 0) * 100).round(),
-      });
-      _changed = true;
-      _load();
-    } on ApiError catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    }
+    await cubit.logService(type: type, description: descCtrl.text.trim(), cost: reportOnly ? 0 : ((double.tryParse(costCtrl.text) ?? 0) * 100).round());
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final e = _equipment;
-    final totalSpend = _logs.fold<num>(0, (s, l) => s + (((l as Map)['cost'] ?? 0) as num));
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) Navigator.of(context).pop(_changed);
+    return BlocConsumer<EquipmentDetailCubit, EquipmentDetailState>(
+      listenWhen: (prev, next) => prev.snackbarError != next.snackbarError && next.snackbarError != null,
+      listener: (context, state) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.snackbarError!)));
+        context.read<EquipmentDetailCubit>().clearSnackbarError();
       },
-      child: Scaffold(
-        appBar: AppBar(actions: [IconButton(icon: const Icon(Icons.build_outlined), tooltip: 'Change status', onPressed: _changeStatus)]),
-        body: e == null
-            ? Center(child: _error != null ? Text(_error!, style: TextStyle(color: c.danger)) : const CircularProgressIndicator())
-            : ListView(
+      builder: (context, state) {
+        final e = state.equipment;
+        final totalSpend = state.logs.fold<num>(0, (s, l) => s + (((l as Map)['cost'] ?? 0) as num));
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, result) {
+            if (!didPop) Navigator.of(context).pop(state.changed);
+          },
+          child: Scaffold(
+            appBar: AppBar(actions: [IconButton(icon: const Icon(Icons.build_outlined), tooltip: 'Change status', onPressed: () => _changeStatus(context))]),
+            body: e == null
+                ? Center(child: state.error != null ? Text(state.error!, style: TextStyle(color: c.danger)) : const CircularProgressIndicator())
+                : ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
                   GradientHeroCard(
@@ -204,19 +176,19 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
                   const SizedBox(height: 16),
                   Row(children: [
                     Expanded(
-                      child: ElevatedButton.icon(onPressed: () => _logService(), icon: const Icon(Icons.build, size: 16), label: const Text('Log service')),
+                      child: ElevatedButton.icon(onPressed: () => _logService(context), icon: const Icon(Icons.build, size: 16), label: const Text('Log service')),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: OutlinedButton(
-                        onPressed: _markUnderRepair,
+                        onPressed: () => _markUnderRepair(context),
                         style: OutlinedButton.styleFrom(foregroundColor: c.danger, side: BorderSide(color: c.danger.withValues(alpha: 0.4))),
                         child: const Text('Mark under repair'),
                       ),
                     ),
                   ]),
                   const SizedBox(height: 8),
-                  OutlinedButton(onPressed: () => _logService(reportOnly: true), child: const Text('Report an issue')),
+                  OutlinedButton(onPressed: () => _logService(context, reportOnly: true), child: const Text('Report an issue')),
                   const SizedBox(height: 16),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -238,8 +210,8 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
                     Text('Spend ${inr(totalSpend / 100)}', style: TextStyle(color: c.muted, fontWeight: FontWeight.w700)),
                   ]),
                   const SizedBox(height: 8),
-                  if (_logs.isEmpty) const EmptyRow('No service logged yet.'),
-                  ..._logs.map((l) {
+                  if (state.logs.isEmpty) const EmptyRow('No service logged yet.'),
+                  ...state.logs.map((l) {
                     final m = (l as Map).cast<String, dynamic>();
                     final isRepair = m['type'] == 'repair' || m['type'] == 'warranty_claim';
                     return Container(
@@ -255,7 +227,9 @@ class _EquipmentDetailScreenState extends State<EquipmentDetailScreen> {
                   }),
                 ],
               ),
-      ),
+          ),
+        );
+      },
     );
   }
 

@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
-import '../../../core/api_error.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../format.dart';
-import '../../../staff_api_client.dart';
 import '../../../theme.dart';
 import '../../../widgets/common.dart';
 import 'plan_form_sheet.dart';
+import 'plans_cubit.dart';
+import 'plans_repository.dart';
 
 /// Plate colors for a membership plan (apps/api PLAN_COLORS) — a visual tag,
 /// distinct from the semantic status colors in theme.dart.
@@ -20,50 +21,28 @@ const planColorSwatches = {
 /// Plans — mirrors the mockup: PillTabs (Membership/Personal training), a full
 /// left color-stripe per card, big bold price, chip row (duration/joining
 /// fee/freeze days) and an on-sale/off pill footer. admin.ts /plans.
-class PlansScreen extends StatefulWidget {
+/// Bloc/Cubit-converted.
+class PlansScreen extends StatelessWidget {
   const PlansScreen({super.key});
+
   @override
-  State<PlansScreen> createState() => _PlansScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => PlansCubit(const PlansRepository())..load(),
+      child: const _PlansView(),
+    );
+  }
 }
 
-class _PlansScreenState extends State<PlansScreen> {
-  List<dynamic> _items = [];
-  String? _error;
-  bool _loading = true;
-  int _tab = 0;
+class _PlansView extends StatelessWidget {
+  const _PlansView();
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/plans');
-      setState(() => _items = (r['items'] as List?) ?? []);
-    } on ApiError catch (e) {
-      if (!mounted) return;
-      if (_items.isEmpty) {
-        setState(() => _error = e.message);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _openForm([Map<String, dynamic>? plan]) async {
+  Future<void> _openForm(BuildContext context, PlansCubit cubit, [Map<String, dynamic>? plan]) async {
     final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => PlanFormSheet(plan: plan)));
-    if (changed == true) _load();
+    if (changed == true) cubit.load();
   }
 
-  Future<void> _delete(Map<String, dynamic> plan) async {
+  Future<void> _delete(BuildContext context, PlansCubit cubit, Map<String, dynamic> plan) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -76,59 +55,63 @@ class _PlansScreenState extends State<PlansScreen> {
       ),
     );
     if (confirmed != true) return;
-    try {
-      await StaffApiClient.instance.delete('/plans/${plan['_id']}');
-      _load();
-    } on ApiError catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    }
+    cubit.delete(plan['_id'].toString());
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    if (_loading && _items.isEmpty && _error == null) return const Center(child: CircularProgressIndicator());
-    if (_error != null && _items.isEmpty) return Center(child: Text(_error!, style: TextStyle(color: c.danger)));
-    final membership = _items.where((p) => (p as Map)['kind'] != 'pt').toList();
-    final pt = _items.where((p) => (p as Map)['kind'] == 'pt').toList();
-    final onSale = _items.where((p) => (p as Map)['active'] != false).length;
-    final shown = _tab == 0 ? membership : pt;
-    return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'plans-fab',
-        backgroundColor: RepwiseColors.lime,
-        foregroundColor: RepwiseColors.plum,
-        onPressed: () => _openForm(),
-        icon: const Icon(Icons.add),
-        label: const Text('New plan', style: TextStyle(fontWeight: FontWeight.w800)),
-      ),
-      body: Column(
-        children: [
-          if (_loading) const LinearProgressIndicator(minHeight: 2),
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
-                children: [
-                  const Text('Plans', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
-                  Text('$onSale on sale · prices include GST', style: TextStyle(color: c.muted, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 16),
-                  PillTabs(labels: const ['Membership', 'Personal training'], selected: _tab, onChanged: (i) => setState(() => _tab = i)),
-                  const SizedBox(height: 16),
-                  if (shown.isEmpty) const EmptyRow('No plans here yet.'),
-                  ...shown.map((p) => _planCard((p as Map).cast<String, dynamic>())),
-                ],
-              ),
-            ),
+    return BlocConsumer<PlansCubit, PlansState>(
+      listenWhen: (prev, next) => prev.snackbarError != next.snackbarError && next.snackbarError != null,
+      listener: (context, state) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.snackbarError!)));
+        context.read<PlansCubit>().clearSnackbarError();
+      },
+      builder: (context, state) {
+        final cubit = context.read<PlansCubit>();
+        if (state.loading && state.firstLoad) return const Center(child: CircularProgressIndicator());
+        if (state.error != null && state.firstLoad) return Center(child: Text(state.error!, style: TextStyle(color: c.danger)));
+        final membership = state.items.where((p) => (p as Map)['kind'] != 'pt').toList();
+        final pt = state.items.where((p) => (p as Map)['kind'] == 'pt').toList();
+        final onSale = state.items.where((p) => (p as Map)['active'] != false).length;
+        final shown = state.tab == 0 ? membership : pt;
+        return Scaffold(
+          floatingActionButton: FloatingActionButton.extended(
+            heroTag: 'plans-fab',
+            backgroundColor: RepwiseColors.lime,
+            foregroundColor: RepwiseColors.plum,
+            onPressed: () => _openForm(context, cubit),
+            icon: const Icon(Icons.add),
+            label: const Text('New plan', style: TextStyle(fontWeight: FontWeight.w800)),
           ),
-        ],
-      ),
+          body: Column(
+            children: [
+              if (state.loading) const LinearProgressIndicator(minHeight: 2),
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: cubit.load,
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
+                    children: [
+                      const Text('Plans', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
+                      Text('$onSale on sale · prices include GST', style: TextStyle(color: c.muted, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 16),
+                      PillTabs(labels: const ['Membership', 'Personal training'], selected: state.tab, onChanged: cubit.setTab),
+                      const SizedBox(height: 16),
+                      if (shown.isEmpty) const EmptyRow('No plans here yet.'),
+                      ...shown.map((p) => _planCard(context, c, cubit, (p as Map).cast<String, dynamic>())),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
-  Widget _planCard(Map<String, dynamic> p) {
-    final c = context.colors;
+  Widget _planCard(BuildContext context, RepwiseColorSet c, PlansCubit cubit, Map<String, dynamic> p) {
     final swatch = planColorSwatches[p['color']] ?? c.accent;
     final active = p['active'] != false;
     final dur = p['kind'] == 'pt' ? '${p['sessions'] ?? 0} sessions' : (p['months'] ?? 0) > 0 ? '${p['months']} months' : '${p['days']} days';
@@ -142,7 +125,7 @@ class _PlansScreenState extends State<PlansScreen> {
             Container(width: 6, color: swatch),
             Expanded(
               child: InkWell(
-                onTap: () => _openForm(p),
+                onTap: () => _openForm(context, cubit, p),
                 child: Padding(
                   padding: const EdgeInsets.all(14),
                   child: Column(
@@ -152,7 +135,7 @@ class _PlansScreenState extends State<PlansScreen> {
                         Expanded(child: Text(p['name']?.toString() ?? '', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: active ? c.ink : c.muted))),
                         Text(inr(((p['price'] ?? 0) as num) / 100), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20)),
                         PopupMenuButton<String>(
-                          onSelected: (v) => v == 'edit' ? _openForm(p) : _delete(p),
+                          onSelected: (v) => v == 'edit' ? _openForm(context, cubit, p) : _delete(context, cubit, p),
                           itemBuilder: (context) => const [
                             PopupMenuItem(value: 'edit', child: Text('Edit')),
                             PopupMenuItem(value: 'delete', child: Text('Delete')),

@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../../../core/api_error.dart';
 import '../../../format.dart';
-import '../../../staff_api_client.dart';
 import '../../../theme.dart';
 import 'credit_note_detail_screen.dart';
+import 'invoice_detail_cubit.dart';
+import 'invoice_detail_repository.dart';
 import 'record_payment_screen.dart' show billingMethods;
 
 String _inr2(num paise) => NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2).format(paise / 100);
@@ -40,34 +41,24 @@ String amountInWords(num paise) {
 /// Send-on-WhatsApp + Credit note/Void actions. All data (gymSnapshot,
 /// memberSnapshot, line SAC/taxable/GST) is already embedded on the invoice
 /// document, same as the web's /invoice/[id] page — no new backend endpoint.
-class InvoiceDetailScreen extends StatefulWidget {
+class InvoiceDetailScreen extends StatelessWidget {
   final String invoiceId;
   const InvoiceDetailScreen({super.key, required this.invoiceId});
+
   @override
-  State<InvoiceDetailScreen> createState() => _InvoiceDetailScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => InvoiceDetailCubit(const InvoiceDetailRepository(), invoiceId)..load(),
+      child: const _InvoiceDetailView(),
+    );
+  }
 }
 
-class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
-  Map<String, dynamic>? _data;
-  String? _error;
-  bool _changed = false;
+class _InvoiceDetailView extends StatelessWidget {
+  const _InvoiceDetailView();
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/billing/invoices/${widget.invoiceId}');
-      if (mounted) setState(() => _data = r);
-    } on ApiError catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    }
-  }
-
-  Future<void> _void() async {
+  Future<void> _void(BuildContext context) async {
+    final cubit = context.read<InvoiceDetailCubit>();
     final reasonCtrl = TextEditingController();
     final confirmed = await showDialog<bool>(
       context: context,
@@ -88,16 +79,11 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
       ),
     );
     if (confirmed != true || reasonCtrl.text.trim().length < 3) return;
-    try {
-      await StaffApiClient.instance.post('/billing/invoices/${widget.invoiceId}/void', {'reason': reasonCtrl.text.trim()});
-      _changed = true;
-      _load();
-    } on ApiError catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    }
+    await cubit.voidInvoice(reasonCtrl.text.trim());
   }
 
-  Future<void> _creditNote(Map<String, dynamic> invoice) async {
+  Future<void> _creditNote(BuildContext context, Map<String, dynamic> invoice) async {
+    final cubit = context.read<InvoiceDetailCubit>();
     final creditable = ((invoice['total'] ?? 0) as num) - ((invoice['credited'] ?? 0) as num);
     final amountCtrl = TextEditingController(text: (creditable / 100).toString());
     final reasonCtrl = TextEditingController();
@@ -134,42 +120,45 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
     final paise = (amount * 100).round();
     final paid = ((invoice['paid'] ?? 0) as num).toInt();
     final refund = (paid - (creditable - paise)).clamp(0, paid);
-    try {
-      final body = <String, dynamic>{'amount': paise, 'reason': reasonCtrl.text.trim()};
-      if (refund > 0) body['refund'] = {'method': method};
-      await StaffApiClient.instance.post('/billing/invoices/${widget.invoiceId}/credit-note', body);
-      _changed = true;
-      _load();
-    } on ApiError catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    }
+    final body = <String, dynamic>{'amount': paise, 'reason': reasonCtrl.text.trim()};
+    if (refund > 0) body['refund'] = {'method': method};
+    await cubit.creditNote(body);
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final data = _data;
-    final invoice = data != null ? (data['invoice'] as Map).cast<String, dynamic>() : null;
-
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) Navigator.of(context).pop(_changed);
+    return BlocConsumer<InvoiceDetailCubit, InvoiceDetailState>(
+      listenWhen: (prev, next) => prev.snackbarError != next.snackbarError && next.snackbarError != null,
+      listener: (context, state) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.snackbarError!)));
+        context.read<InvoiceDetailCubit>().clearSnackbarError();
       },
-      child: Scaffold(
-        backgroundColor: c.bg,
-        body: SafeArea(
-          child: _error != null
-              ? Center(child: Text(_error!, style: TextStyle(color: c.danger)))
-              : invoice == null
-                  ? const Center(child: CircularProgressIndicator())
-                  : _body(context, data!, invoice),
-        ),
-      ),
+      builder: (context, state) {
+        final data = state.data;
+        final invoice = data != null ? (data['invoice'] as Map).cast<String, dynamic>() : null;
+
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, result) {
+            if (!didPop) Navigator.of(context).pop(state.changed);
+          },
+          child: Scaffold(
+            backgroundColor: c.bg,
+            body: SafeArea(
+              child: state.error != null
+                  ? Center(child: Text(state.error!, style: TextStyle(color: c.danger)))
+                  : invoice == null
+                      ? const Center(child: CircularProgressIndicator())
+                      : _body(context, state.changed, data!, invoice),
+            ),
+          ),
+        );
+      },
     );
   }
 
-  Widget _body(BuildContext context, Map<String, dynamic> data, Map<String, dynamic> invoice) {
+  Widget _body(BuildContext context, bool changed, Map<String, dynamic> data, Map<String, dynamic> invoice) {
     final c = context.colors;
     final gym = (invoice['gymSnapshot'] as Map?)?.cast<String, dynamic>() ?? {};
     final member = (invoice['memberSnapshot'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -195,7 +184,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           InkWell(
             borderRadius: BorderRadius.circular(14),
-            onTap: () => Navigator.of(context).pop(_changed),
+            onTap: () => Navigator.of(context).pop(changed),
             child: Container(width: 44, height: 44, decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(14)), child: Icon(Icons.arrow_back_ios_new, size: 16, color: c.accent)),
           ),
           const SizedBox(width: 12),
@@ -310,13 +299,13 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text('Paid by ${(lastPayment['method'] ?? '').toString().toUpperCase()} · ${formatDate(lastPayment['at'] as String?)}, ${formatTime(lastPayment['at'] as String?)}'),
-                          Text('Balance due', style: TextStyle(color: c.muted)),
+                          Text('Balance due', style: TextStyle(color: balance > 0 ? c.danger : c.muted, fontWeight: balance > 0 ? FontWeight.w700 : null)),
                         ],
                       ),
                     ),
                     Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                       Text(_inr2(lastPayment['amount'] ?? 0), style: const TextStyle(fontWeight: FontWeight.w700)),
-                      Text(_inr2(balance), style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text(_inr2(balance), style: TextStyle(fontWeight: FontWeight.w800, fontSize: balance > 0 ? 16 : 14, color: balance > 0 ? c.danger : null)),
                     ]),
                   ]),
                 ),
@@ -358,7 +347,7 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
             Expanded(
               child: OutlinedButton(
                 style: OutlinedButton.styleFrom(foregroundColor: c.danger, padding: const EdgeInsets.symmetric(vertical: 14)),
-                onPressed: canCredit ? () => _creditNote(invoice) : _void,
+                onPressed: canCredit ? () => _creditNote(context, invoice) : () => _void(context),
                 child: Text(canCredit ? 'Credit note' : 'Void'),
               ),
             ),

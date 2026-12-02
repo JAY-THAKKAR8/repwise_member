@@ -2,11 +2,12 @@ import 'package:flutter/material.dart';
 import 'dashboard_screen.dart';
 import 'billing_screen.dart';
 import 'attendance_screen.dart';
+import 'live_view_screen.dart';
 import 'profile_screen.dart';
 import '../theme.dart';
 
-/// Signed-in shell: bottom nav across the four portal sections, mirroring the
-/// web app's /portal route group (dashboard, billing, attendance, profile).
+/// Signed-in shell: bottom nav across the portal sections, mirroring the
+/// web app's /portal route group (dashboard, billing, attendance, live view, profile).
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
   @override
@@ -20,6 +21,7 @@ class _HomeShellState extends State<HomeShell> {
     DashboardScreen(),
     BillingScreen(),
     AttendanceScreen(),
+    LiveViewScreen(),
     ProfileScreen(),
   ];
 
@@ -36,6 +38,7 @@ class _HomeShellState extends State<HomeShell> {
           NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
           NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Billing'),
           NavigationDestination(icon: Icon(Icons.event_available_outlined), selectedIcon: Icon(Icons.event_available), label: 'Visits'),
+          NavigationDestination(icon: Icon(Icons.view_in_ar_outlined), selectedIcon: Icon(Icons.view_in_ar), label: 'Live'),
           NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Profile'),
         ],
       ),

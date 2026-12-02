@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../format.dart';
 import '../theme.dart';
 
 /// Mirrors apps/web/src/components/ui.tsx's Panel/PanelHeader — a bordered card with a muted header row.
@@ -233,7 +234,13 @@ class MetricTile extends StatelessWidget {
                   label.toUpperCase(),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: c.muted, fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 0.4, height: 1.25),
+                  style: TextStyle(
+                    color: c.muted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.4,
+                    height: 1.25,
+                  ),
                 ),
               ),
             ],
@@ -472,5 +479,70 @@ class InitialsAvatar extends StatelessWidget {
         style: TextStyle(color: c.accent, fontWeight: FontWeight.w700, fontSize: size * 0.36),
       ),
     );
+  }
+}
+
+String _iso(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+/// A tappable chip that opens a preset + custom date-range picker — mirrors
+/// the "Today/This week/This month/Custom/All" range filters the web app has
+/// on door log, ledger, leads and audit screens (Flutter previously had none).
+/// `onChanged` gets ISO `from`/`to` strings (both null means "All time").
+class DateRangeButton extends StatelessWidget {
+  final String? from;
+  final String? to;
+  final bool allowAll;
+  final ValueChanged<({String? from, String? to})> onChanged;
+  const DateRangeButton({super.key, required this.from, required this.to, required this.onChanged, this.allowAll = true});
+
+  String get _label {
+    if (from == null && to == null) return allowAll ? 'All time' : 'Pick dates';
+    final now = DateTime.now();
+    final today = _iso(now);
+    if (from == today && to == today) return 'Today';
+    final weekStart = _iso(now.subtract(Duration(days: now.weekday - 1)));
+    if (from == weekStart && to == today) return 'This week';
+    final monthStart = _iso(DateTime(now.year, now.month, 1));
+    if (from == monthStart && to == today) return 'This month';
+    if (from != null && to != null) return '${formatDate(from)} – ${formatDate(to)}';
+    return 'Custom';
+  }
+
+  Future<void> _open(BuildContext context) async {
+    final now = DateTime.now();
+    final today = _iso(now);
+    final picked = await showModalBottomSheet<({String? from, String? to})>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(title: const Text('Today'), onTap: () => Navigator.pop(ctx, (from: today, to: today))),
+            ListTile(title: const Text('This week'), onTap: () => Navigator.pop(ctx, (from: _iso(now.subtract(Duration(days: now.weekday - 1))), to: today))),
+            ListTile(title: const Text('This month'), onTap: () => Navigator.pop(ctx, (from: _iso(DateTime(now.year, now.month, 1)), to: today))),
+            ListTile(
+              title: const Text('Custom range'),
+              onTap: () async {
+                Navigator.pop(ctx);
+                final range = await showDateRangePicker(
+                  context: context,
+                  firstDate: DateTime(2020),
+                  lastDate: DateTime(now.year + 1),
+                  initialDateRange: from != null && to != null ? DateTimeRange(start: DateTime.parse(from!), end: DateTime.parse(to!)) : null,
+                );
+                if (range != null) onChanged((from: _iso(range.start), to: _iso(range.end)));
+              },
+            ),
+            if (allowAll) ListTile(title: const Text('All time'), onTap: () => Navigator.pop(ctx, (from: null, to: null))),
+          ],
+        ),
+      ),
+    );
+    if (picked != null) onChanged(picked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton.icon(onPressed: () => _open(context), icon: const Icon(Icons.date_range_outlined, size: 18), label: Text(_label));
   }
 }

@@ -1,92 +1,83 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/api_error.dart';
 import '../../../staff_api_client.dart';
 import '../../../theme.dart';
 import '../../../widgets/common.dart';
 import '../staff_session.dart';
+import 'branches_cubit.dart';
+import 'branches_repository.dart';
 
 /// Branch list + add/edit. A trial-plan gym is capped at 1 active branch and an
 /// extra branch may require payment (/branches returns `paymentRequired` in
 /// that case) — handled here by opening the payment link externally rather than
-/// building a native Razorpay checkout.
-class BranchesTab extends StatefulWidget {
+/// building a native Razorpay checkout. List Bloc/Cubit-converted; the form
+/// dialog stays setState (one-shot form, opens/saves/closes).
+class BranchesTab extends StatelessWidget {
   const BranchesTab({super.key});
+
   @override
-  State<BranchesTab> createState() => _BranchesTabState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => BranchesCubit(const BranchesRepository())..load(),
+      child: const _BranchesView(),
+    );
+  }
 }
 
-class _BranchesTabState extends State<BranchesTab> {
-  List<dynamic> _items = [];
-  String? _error;
-  bool _loading = true;
+class _BranchesView extends StatelessWidget {
+  const _BranchesView();
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    if (!mounted) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/branches');
-      if (mounted) setState(() => _items = (r['items'] as List?) ?? []);
-    } on ApiError catch (e) {
-      if (!mounted) return;
-      if (_items.isEmpty) {
-        setState(() => _error = e.message);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _openForm([Map<String, dynamic>? branch]) async {
+  Future<void> _openForm(BuildContext context, BranchesCubit cubit, [Map<String, dynamic>? branch]) async {
     final canWrite = StaffSession.instance.can('settings.write');
     if (!canWrite) return;
     final changed = await showDialog<bool>(context: context, builder: (context) => _BranchFormDialog(branch: branch));
-    if (changed == true) _load();
+    if (changed == true) cubit.load();
   }
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    if (_loading && _items.isEmpty && _error == null) return const Center(child: CircularProgressIndicator());
-    if (_error != null && _items.isEmpty) return Center(child: Text(_error!, style: TextStyle(color: c.danger)));
-    return Scaffold(
-      floatingActionButton: StaffSession.instance.can('settings.write') ? FloatingActionButton(heroTag: 'branches-fab', onPressed: () => _openForm(), child: const Icon(Icons.add)) : null,
-      body: Column(
-        children: [
-          if (_loading) const LinearProgressIndicator(minHeight: 2),
-          Expanded(
-            child: RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: _items.isEmpty
-                    ? const [EmptyRow('No branches yet.')]
-                    : _items.map((b) {
-                        final m = (b as Map).cast<String, dynamic>();
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          child: ListTile(
-                            title: Text(m['name']?.toString() ?? ''),
-                            subtitle: Text('${m['city'] ?? ''} · ${m['invoicePrefix'] ?? ''}${m['active'] == false ? ' · inactive' : ''}'),
-                            onTap: () => _openForm(m),
-                          ),
-                        );
-                      }).toList(),
+    return BlocConsumer<BranchesCubit, BranchesState>(
+      listenWhen: (prev, next) => prev.snackbarError != next.snackbarError && next.snackbarError != null,
+      listener: (context, state) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.snackbarError!)));
+        context.read<BranchesCubit>().clearSnackbarError();
+      },
+      builder: (context, state) {
+        final cubit = context.read<BranchesCubit>();
+        if (state.loading && state.firstLoad) return const Center(child: CircularProgressIndicator());
+        if (state.error != null && state.firstLoad) return Center(child: Text(state.error!, style: TextStyle(color: c.danger)));
+        return Scaffold(
+          floatingActionButton: StaffSession.instance.can('settings.write') ? FloatingActionButton(heroTag: 'branches-fab', onPressed: () => _openForm(context, cubit), child: const Icon(Icons.add)) : null,
+          body: Column(
+            children: [
+              if (state.loading) const LinearProgressIndicator(minHeight: 2),
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: cubit.load,
+                  child: ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: state.items.isEmpty
+                        ? const [EmptyRow('No branches yet.')]
+                        : state.items.map((b) {
+                            final m = (b as Map).cast<String, dynamic>();
+                            return Card(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              child: ListTile(
+                                title: Text(m['name']?.toString() ?? ''),
+                                subtitle: Text('${m['city'] ?? ''} · ${m['invoicePrefix'] ?? ''}${m['active'] == false ? ' · inactive' : ''}'),
+                                onTap: () => _openForm(context, cubit, m),
+                              ),
+                            );
+                          }).toList(),
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

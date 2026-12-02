@@ -1,0 +1,3908 @@
+diff --git a/lib/screens/staff/leads/add_lead_sheet.dart b/lib/screens/staff/leads/add_lead_sheet.dart
+index c993fb2..cfca183 100644
+--- a/lib/screens/staff/leads/add_lead_sheet.dart
++++ b/lib/screens/staff/leads/add_lead_sheet.dart
+@@ -1,80 +1,89 @@
+ import 'package:flutter/material.dart';
+-import '../../../core/api_error.dart';
+-import '../../../staff_api_client.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
+ import '../../../theme.dart';
+-
+-const leadSources = ['walk-in', 'call', 'instagram', 'website', 'whatsapp', 'referral', 'other'];
++import 'add_lead_cubit.dart';
++import 'add_lead_repository.dart';
+ 
+ /// POST /leads.
+-class AddLeadSheet extends StatefulWidget {
+-  const AddLeadSheet({super.key});
++class AddLeadSheet extends StatelessWidget {
++  final AddLeadRepository repository;
++  const AddLeadSheet({super.key, this.repository = const AddLeadRepository()});
++
++  @override
++  Widget build(BuildContext context) {
++    return BlocProvider(
++      create: (_) => AddLeadCubit(repository),
++      child: const _AddLeadView(),
++    );
++  }
++}
++
++class _AddLeadView extends StatefulWidget {
++  const _AddLeadView();
+   @override
+-  State<AddLeadSheet> createState() => _AddLeadSheetState();
++  State<_AddLeadView> createState() => _AddLeadViewState();
+ }
+ 
+-class _AddLeadSheetState extends State<AddLeadSheet> {
++// Only manages TextEditingController lifecycle — never calls setState.
++class _AddLeadViewState extends State<_AddLeadView> {
+   final _nameCtrl = TextEditingController();
+   final _phoneCtrl = TextEditingController();
+   final _interestCtrl = TextEditingController();
+   final _noteCtrl = TextEditingController();
+-  String _source = leadSources.first;
+-  String? _error;
+-  bool _saving = false;
+ 
+-  Future<void> _save() async {
+-    setState(() {
+-      _error = null;
+-      _saving = true;
+-    });
+-    try {
+-      await StaffApiClient.instance.post('/leads', {
+-        'name': _nameCtrl.text.trim(),
+-        'phone': _phoneCtrl.text.trim(),
+-        'source': _source,
+-        'interest': _interestCtrl.text.trim(),
+-        'note': _noteCtrl.text.trim(),
+-      });
+-      if (mounted) Navigator.of(context).pop(true);
+-    } on ApiError catch (e) {
+-      setState(() => _error = e.message);
+-    } finally {
+-      if (mounted) setState(() => _saving = false);
+-    }
++  @override
++  void dispose() {
++    _nameCtrl.dispose();
++    _phoneCtrl.dispose();
++    _interestCtrl.dispose();
++    _noteCtrl.dispose();
++    super.dispose();
++  }
++
++  Future<void> _save(BuildContext context) async {
++    final cubit = context.read<AddLeadCubit>();
++    await cubit.save(name: _nameCtrl.text, phone: _phoneCtrl.text, interest: _interestCtrl.text, note: _noteCtrl.text);
++    if (mounted && cubit.state.done) Navigator.of(context).pop(true);
+   }
+ 
+   @override
+   Widget build(BuildContext context) {
+     final c = context.colors;
+-    return Scaffold(
+-      appBar: AppBar(title: const Text('Add enquiry')),
+-      body: SingleChildScrollView(
+-        padding: const EdgeInsets.all(16),
+-        child: Column(
+-          crossAxisAlignment: CrossAxisAlignment.start,
+-          children: [
+-            TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Name')),
+-            const SizedBox(height: 12),
+-            TextField(controller: _phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone')),
+-            const SizedBox(height: 12),
+-            DropdownButtonFormField<String>(
+-              initialValue: _source,
+-              decoration: const InputDecoration(labelText: 'Source'),
+-              items: leadSources.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+-              onChanged: (v) => setState(() => _source = v ?? _source),
+-            ),
+-            const SizedBox(height: 12),
+-            TextField(controller: _interestCtrl, decoration: const InputDecoration(labelText: 'Interest')),
+-            const SizedBox(height: 12),
+-            TextField(controller: _noteCtrl, decoration: const InputDecoration(labelText: 'Note'), maxLines: 2),
+-            if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: TextStyle(color: c.danger))),
+-            const SizedBox(height: 16),
+-            ElevatedButton(
+-              onPressed: _saving ? null : _save,
+-              child: _saving ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Add enquiry'),
++    return BlocBuilder<AddLeadCubit, AddLeadState>(
++      builder: (context, state) {
++        final cubit = context.read<AddLeadCubit>();
++        return Scaffold(
++          appBar: AppBar(title: const Text('Add enquiry')),
++          body: SingleChildScrollView(
++            padding: const EdgeInsets.all(16),
++            child: Column(
++              crossAxisAlignment: CrossAxisAlignment.start,
++              children: [
++                TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Name')),
++                const SizedBox(height: 12),
++                TextField(controller: _phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone')),
++                const SizedBox(height: 12),
++                DropdownButtonFormField<String>(
++                  initialValue: state.source,
++                  decoration: const InputDecoration(labelText: 'Source'),
++                  items: leadSources.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
++                  onChanged: (v) => cubit.setSource(v ?? state.source),
++                ),
++                const SizedBox(height: 12),
++                TextField(controller: _interestCtrl, decoration: const InputDecoration(labelText: 'Interest')),
++                const SizedBox(height: 12),
++                TextField(controller: _noteCtrl, decoration: const InputDecoration(labelText: 'Note'), maxLines: 2),
++                if (state.error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(state.error!, style: TextStyle(color: c.danger))),
++                const SizedBox(height: 16),
++                ElevatedButton(
++                  onPressed: state.saving ? null : () => _save(context),
++                  child: state.saving ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Add enquiry'),
++                ),
++              ],
+             ),
+-          ],
+-        ),
+-      ),
++          ),
++        );
++      },
+     );
+   }
+ }
+diff --git a/lib/screens/staff/leads/leads_cubit.dart b/lib/screens/staff/leads/leads_cubit.dart
+new file mode 100644
+index 0000000..f89fedb
+--- /dev/null
++++ b/lib/screens/staff/leads/leads_cubit.dart
+@@ -0,0 +1,120 @@
++import 'package:equatable/equatable.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import '../../../core/api_error.dart';
++import '../../../core/safe_cubit.dart';
++import 'leads_repository.dart';
++
++class LeadsState extends Equatable {
++  final List<dynamic> items;
++  final List<dynamic> referrals;
++  final String filter; // narrow-view stage filter, UI-only concern
++  final String q;
++  final String? from;
++  final String? to;
++  final bool loading;
++  final bool firstLoad;
++  final String? error;
++  final String? snackbarError;
++
++  const LeadsState({
++    this.items = const [],
++    this.referrals = const [],
++    this.filter = 'new',
++    this.q = '',
++    this.from,
++    this.to,
++    this.loading = true,
++    this.firstLoad = true,
++    this.error,
++    this.snackbarError,
++  });
++
++  LeadsState copyWith({
++    List<dynamic>? items,
++    List<dynamic>? referrals,
++    String? filter,
++    String? q,
++    String? from,
++    bool clearFrom = false,
++    String? to,
++    bool clearTo = false,
++    bool? loading,
++    bool? firstLoad,
++    String? error,
++    bool clearError = false,
++    String? snackbarError,
++    bool clearSnackbarError = false,
++  }) {
++    return LeadsState(
++      items: items ?? this.items,
++      referrals: referrals ?? this.referrals,
++      filter: filter ?? this.filter,
++      q: q ?? this.q,
++      from: clearFrom ? null : (from ?? this.from),
++      to: clearTo ? null : (to ?? this.to),
++      loading: loading ?? this.loading,
++      firstLoad: firstLoad ?? this.firstLoad,
++      error: clearError ? null : (error ?? this.error),
++      snackbarError: clearSnackbarError ? null : (snackbarError ?? this.snackbarError),
++    );
++  }
++
++  @override
++  List<Object?> get props => [items, referrals, filter, q, from, to, loading, firstLoad, error, snackbarError];
++}
++
++class LeadsCubit extends SafeCubit<LeadsState> {
++  final LeadsRepository _repo;
++  LeadsCubit(this._repo) : super(const LeadsState());
++
++  Future<void> load() async {
++    emit(state.copyWith(loading: true, clearError: true));
++    try {
++      final items = await _repo.fetchList(q: state.q, from: state.from, to: state.to);
++      final referrals = await _repo.fetchReferrals();
++      emit(state.copyWith(items: items, referrals: referrals, loading: false, firstLoad: false));
++    } on ApiError catch (e) {
++      if (state.firstLoad) {
++        emit(state.copyWith(error: e.message, loading: false, firstLoad: false));
++      } else {
++        emit(state.copyWith(snackbarError: e.message, loading: false, firstLoad: false));
++      }
++    }
++  }
++
++  void setFilter(String filter) => emit(state.copyWith(filter: filter));
++
++  void setSearch(String q) {
++    if (q == state.q) return;
++    emit(state.copyWith(q: q));
++    load();
++  }
++
++  void setDateRange(String? from, String? to) {
++    emit(state.copyWith(from: from, clearFrom: from == null, to: to, clearTo: to == null));
++    load();
++  }
++
++  /// Optimistic stage move with rollback — builds new list/map instances
++  /// rather than mutating in place, so Equatable-based state comparison
++  /// actually sees the change (and so a failed PATCH can cleanly restore the
++  /// exact previous value).
++  Future<void> moveStage(String leadId, String stage) async {
++    final idx = state.items.indexWhere((l) => (l as Map)['_id'].toString() == leadId);
++    if (idx == -1) return;
++    final prevStage = (state.items[idx] as Map)['stage'];
++    final optimistic = [...state.items];
++    optimistic[idx] = {...(optimistic[idx] as Map), 'stage': stage};
++    emit(state.copyWith(items: optimistic));
++    try {
++      await _repo.updateStage(leadId, stage);
++    } on ApiError catch (e) {
++      final reverted = [...state.items];
++      final revertIdx = reverted.indexWhere((l) => (l as Map)['_id'].toString() == leadId);
++      if (revertIdx != -1) reverted[revertIdx] = {...(reverted[revertIdx] as Map), 'stage': prevStage};
++      emit(state.copyWith(items: reverted, snackbarError: e.message));
++    }
++  }
++
++  void clearSnackbarError() => emit(state.copyWith(clearSnackbarError: true));
++}
+diff --git a/lib/screens/staff/leads/leads_repository.dart b/lib/screens/staff/leads/leads_repository.dart
+new file mode 100644
+index 0000000..029268a
+--- /dev/null
++++ b/lib/screens/staff/leads/leads_repository.dart
+@@ -0,0 +1,18 @@
++import '../../../staff_api_client.dart';
++
++/// Leads/enquiries — apps/api/src/routes/leads.ts.
++class LeadsRepository {
++  const LeadsRepository();
++
++  Future<List<dynamic>> fetchList({required String q, String? from, String? to}) async {
++    final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/leads', query: {'q': q, if (from != null) 'from': from, if (to != null) 'to': to});
++    return (r['items'] as List?) ?? [];
++  }
++
++  Future<List<dynamic>> fetchReferrals() async {
++    final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/leads/referrals');
++    return (r['items'] as List?) ?? [];
++  }
++
++  Future<void> updateStage(String leadId, String stage) => StaffApiClient.instance.patch('/leads/$leadId', {'stage': stage});
++}
+diff --git a/lib/screens/staff/leads/leads_screen.dart b/lib/screens/staff/leads/leads_screen.dart
+index efd7eb7..f9e8da9 100644
+--- a/lib/screens/staff/leads/leads_screen.dart
++++ b/lib/screens/staff/leads/leads_screen.dart
+@@ -1,13 +1,14 @@
+ import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
+ import 'package:url_launcher/url_launcher.dart';
+-import '../../../core/api_error.dart';
+ import '../../../format.dart';
+-import '../../../staff_api_client.dart';
+ import '../../../theme.dart';
+ import '../../../widgets/common.dart';
+ import '../members/admission_screen.dart';
+ import 'add_lead_sheet.dart';
+ import 'lead_detail_sheet.dart';
++import 'leads_cubit.dart';
++import 'leads_repository.dart';
+ 
+ const leadStages = ['new', 'contacted', 'trial', 'won', 'lost'];
+ const leadStageLabels = {'new': 'New', 'contacted': 'Contacted', 'trial': 'Trial', 'won': 'Joined', 'lost': 'Lost'};
+@@ -19,120 +20,111 @@ const _nextStage = {'new': 'contacted', 'contacted': 'trial'};
+ /// "Top referrers" and "This month" panels, matching the mockup pack exactly
+ /// for each breakpoint. Backed by leads.ts; 'won' can't be set by PATCH — the
+ /// "Mark joined" action on a trial card opens admission with leadId instead.
+-class LeadsScreen extends StatefulWidget {
+-  const LeadsScreen({super.key});
+-  @override
+-  State<LeadsScreen> createState() => _LeadsScreenState();
+-}
+-
+-class _LeadsScreenState extends State<LeadsScreen> {
+-  List<dynamic> _items = [];
+-  List<dynamic> _referrals = [];
+-  String _filter = 'new';
+-  String? _error;
+-  bool _loading = true;
++/// Bloc/Cubit-converted.
++class LeadsScreen extends StatelessWidget {
++  // Overridable only so widget tests can inject a mock repository instead of
++  // hitting StaffApiClient; production call sites never pass this.
++  final LeadsRepository repository;
++  const LeadsScreen({super.key, this.repository = const LeadsRepository()});
+ 
+   @override
+-  void initState() {
+-    super.initState();
+-    _load();
+-  }
+-
+-  Future<void> _load() async {
+-    if (!mounted) return;
+-    setState(() {
+-      _loading = true;
+-      _error = null;
+-    });
+-    try {
+-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/leads');
+-      final ref = await StaffApiClient.instance.get<Map<String, dynamic>>('/leads/referrals');
+-      if (mounted) {
+-        setState(() {
+-          _items = (r['items'] as List?) ?? [];
+-          _referrals = (ref['items'] as List?) ?? [];
+-        });
+-      }
+-    } on ApiError catch (e) {
+-      if (!mounted) return;
+-      if (_items.isEmpty) {
+-        setState(() => _error = e.message);
+-      } else {
+-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+-      }
+-    } finally {
+-      if (mounted) setState(() => _loading = false);
+-    }
++  Widget build(BuildContext context) {
++    return BlocProvider(
++      create: (_) => LeadsCubit(repository)..load(),
++      child: const _LeadsView(),
++    );
+   }
++}
+ 
+-  Future<void> _moveStage(Map<String, dynamic> lead, String stage) async {
+-    final prevStage = lead['stage'];
+-    setState(() => lead['stage'] = stage);
+-    try {
+-      await StaffApiClient.instance.patch('/leads/${lead['_id']}', {'stage': stage});
+-    } on ApiError catch (e) {
+-      setState(() => lead['stage'] = prevStage);
+-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+-    }
+-  }
++class _LeadsView extends StatelessWidget {
++  const _LeadsView();
+ 
+-  Future<void> _advance(Map<String, dynamic> lead) async {
++  Future<void> _advance(BuildContext context, Map<String, dynamic> lead) async {
++    final cubit = context.read<LeadsCubit>();
+     final stage = lead['stage']?.toString();
+     if (stage == 'trial') {
+       await Navigator.of(context).push(MaterialPageRoute(builder: (_) => AdmissionScreen(leadId: lead['_id'].toString(), prefillName: lead['name']?.toString(), prefillPhone: lead['phone']?.toString())));
+-      _load();
++      cubit.load();
+       return;
+     }
+     final next = _nextStage[stage];
+-    if (next != null) await _moveStage(lead, next);
++    if (next != null) await cubit.moveStage(lead['_id'].toString(), next);
++  }
++
++  String _relativeDay(String iso) {
++    final d = DateTime.tryParse(iso);
++    if (d == null) return iso;
++    final today = DateTime.now();
++    final diff = DateTime(d.year, d.month, d.day).difference(DateTime(today.year, today.month, today.day)).inDays;
++    if (diff == 0) return 'Today';
++    if (diff == 1) return 'Tomorrow';
++    if (diff < 0) return 'Overdue';
++    if (diff < 7) return const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][d.weekday - 1];
++    return formatDate(iso);
+   }
+ 
++  String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1).replaceAll('-', ' ');
++
+   @override
+   Widget build(BuildContext context) {
+     final c = context.colors;
+-    if (_loading && _items.isEmpty && _error == null) return const Center(child: CircularProgressIndicator());
+-    if (_error != null && _items.isEmpty) return Center(child: Text(_error!, style: TextStyle(color: c.danger)));
+-    return LayoutBuilder(
+-      builder: (context, constraints) {
+-        final isWide = constraints.maxWidth >= 700;
+-        return Scaffold(
+-          floatingActionButton: FloatingActionButton.extended(
+-            heroTag: 'leads-fab',
+-            backgroundColor: RepwiseColors.lime,
+-            foregroundColor: RepwiseColors.plum,
+-            onPressed: () async {
+-              final added = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const AddLeadSheet()));
+-              if (added == true) _load();
+-            },
+-            icon: const Icon(Icons.add),
+-            label: const Text('Add enquiry', style: TextStyle(fontWeight: FontWeight.w800)),
+-          ),
+-          body: RefreshIndicator(onRefresh: _load, child: isWide ? _wideBody(context) : _narrowBody(context)),
++    return BlocConsumer<LeadsCubit, LeadsState>(
++      listenWhen: (prev, next) => prev.snackbarError != next.snackbarError && next.snackbarError != null,
++      listener: (context, state) {
++        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.snackbarError!)));
++        context.read<LeadsCubit>().clearSnackbarError();
++      },
++      builder: (context, state) {
++        final cubit = context.read<LeadsCubit>();
++        if (state.loading && state.firstLoad) return const Center(child: CircularProgressIndicator());
++        if (state.error != null && state.firstLoad) return Center(child: Text(state.error!, style: TextStyle(color: c.danger)));
++        return LayoutBuilder(
++          builder: (context, constraints) {
++            final isWide = constraints.maxWidth >= 700;
++            return Scaffold(
++              floatingActionButton: FloatingActionButton.extended(
++                heroTag: 'leads-fab',
++                backgroundColor: RepwiseColors.lime,
++                foregroundColor: RepwiseColors.plum,
++                onPressed: () async {
++                  final added = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const AddLeadSheet()));
++                  if (added == true) cubit.load();
++                },
++                icon: const Icon(Icons.add),
++                label: const Text('Add enquiry', style: TextStyle(fontWeight: FontWeight.w800)),
++              ),
++              body: RefreshIndicator(onRefresh: cubit.load, child: isWide ? _wideBody(context, c, state, cubit) : _narrowBody(context, c, state, cubit)),
++            );
++          },
+         );
+       },
+     );
+   }
+ 
+-  Widget _narrowBody(BuildContext context) {
+-    final c = context.colors;
+-    final openCount = _items.where((l) => (l as Map)['stage'] != 'won' && l['stage'] != 'lost').length;
+-    final trialsToday = _items.where((l) => (l as Map)['stage'] == 'trial').length;
+-    final filtered = _items.where((l) => (l as Map)['stage'] == _filter).toList();
++  Widget _narrowBody(BuildContext context, RepwiseColorSet c, LeadsState state, LeadsCubit cubit) {
++    final openCount = state.items.where((l) => (l as Map)['stage'] != 'won' && l['stage'] != 'lost').length;
++    final trialsToday = state.items.where((l) => (l as Map)['stage'] == 'trial').length;
++    final filtered = state.items.where((l) => (l as Map)['stage'] == state.filter).toList();
+     return ListView(
+       padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
+       children: [
+         const Text('Leads', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
+         Text('$openCount open · $trialsToday trials today', style: TextStyle(color: c.muted, fontWeight: FontWeight.w600)),
+         const SizedBox(height: 16),
+-        const TextField(decoration: InputDecoration(hintText: 'Search by name, phone or code', prefixIcon: Icon(Icons.search))),
++        TextField(
++          decoration: const InputDecoration(hintText: 'Search by name, phone or code', prefixIcon: Icon(Icons.search)),
++          onChanged: cubit.setSearch,
++        ),
++        const SizedBox(height: 8),
++        DateRangeButton(from: state.from, to: state.to, onChanged: (r) => cubit.setDateRange(r.from, r.to)),
+         const SizedBox(height: 12),
+         SizedBox(
+           height: 44,
+           child: ListView(
+             scrollDirection: Axis.horizontal,
+             children: ['new', 'contacted', 'trial', 'won'].map((s) {
+-              final count = _items.where((l) => (l as Map)['stage'] == s).length;
+-              final selected = _filter == s;
++              final count = state.items.where((l) => (l as Map)['stage'] == s).length;
++              final selected = state.filter == s;
+               return Padding(
+                 padding: const EdgeInsets.only(right: 8),
+                 child: ChoiceChip(
+@@ -141,7 +133,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
+                   showCheckmark: false,
+                   selectedColor: RepwiseColors.plum,
+                   labelStyle: TextStyle(color: selected ? Colors.white : c.ink, fontWeight: FontWeight.w700),
+-                  onSelected: (_) => setState(() => _filter = s),
++                  onSelected: (_) => cubit.setFilter(s),
+                 ),
+               );
+             }).toList(),
+@@ -149,13 +141,12 @@ class _LeadsScreenState extends State<LeadsScreen> {
+         ),
+         const SizedBox(height: 16),
+         if (filtered.isEmpty) const EmptyRow('Nothing here.'),
+-        ...filtered.map((l) => _leadCard(context, (l as Map).cast<String, dynamic>())),
++        ...filtered.map((l) => _leadCard(context, c, cubit, (l as Map).cast<String, dynamic>())),
+       ],
+     );
+   }
+ 
+-  Widget _leadCard(BuildContext context, Map<String, dynamic> lead) {
+-    final c = context.colors;
++  Widget _leadCard(BuildContext context, RepwiseColorSet c, LeadsCubit cubit, Map<String, dynamic> lead) {
+     final notes = (lead['notes'] as List?) ?? [];
+     final lastNote = notes.isNotEmpty ? (notes.last as Map)['text']?.toString() : null;
+     final referredBy = (lead['referredBy'] as Map?)?['name']?.toString();
+@@ -171,7 +162,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
+           GestureDetector(
+             onTap: () async {
+               final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => LeadDetailSheet(lead: lead)));
+-              if (changed == true) _load();
++              if (changed == true) cubit.load();
+             },
+             child: Row(
+               children: [
+@@ -207,7 +198,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
+             Expanded(child: OutlinedButton.icon(onPressed: () => launchUrl(Uri.parse('https://wa.me/91${lead['phone']}'), mode: LaunchMode.externalApplication), icon: Icon(Icons.chat_outlined, size: 16, color: c.ok), label: const Text('WhatsApp'))),
+             if (nextLabel != null) ...[
+               const SizedBox(width: 8),
+-              Expanded(child: ElevatedButton(onPressed: () => _advance(lead), child: Text(nextLabel))),
++              Expanded(child: ElevatedButton(onPressed: () => _advance(context, lead), child: Text(nextLabel))),
+             ],
+           ]),
+         ],
+@@ -215,42 +206,37 @@ class _LeadsScreenState extends State<LeadsScreen> {
+     );
+   }
+ 
+-  String _relativeDay(String iso) {
+-    final d = DateTime.tryParse(iso);
+-    if (d == null) return iso;
+-    final today = DateTime.now();
+-    final diff = DateTime(d.year, d.month, d.day).difference(DateTime(today.year, today.month, today.day)).inDays;
+-    if (diff == 0) return 'Today';
+-    if (diff == 1) return 'Tomorrow';
+-    if (diff < 0) return 'Overdue';
+-    if (diff < 7) return const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][d.weekday - 1];
+-    return formatDate(iso);
+-  }
+-
+-  String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1).replaceAll('-', ' ');
+-
+-  Widget _wideBody(BuildContext context) {
+-    final totalThisMonth = _items.length;
+-    final joined = _items.where((l) => (l as Map)['stage'] == 'won').length;
++  Widget _wideBody(BuildContext context, RepwiseColorSet c, LeadsState state, LeadsCubit cubit) {
++    final totalThisMonth = state.items.length;
++    final joined = state.items.where((l) => (l as Map)['stage'] == 'won').length;
+     final conversion = totalThisMonth == 0 ? 0 : (joined / totalThisMonth * 100).round();
+     return SingleChildScrollView(
+       padding: const EdgeInsets.all(16),
+       child: Column(
+         crossAxisAlignment: CrossAxisAlignment.start,
+         children: [
+-          const TextField(decoration: InputDecoration(hintText: 'Search by name, phone or code', prefixIcon: Icon(Icons.search))),
++          Row(children: [
++            Expanded(
++              child: TextField(
++                decoration: const InputDecoration(hintText: 'Search by name, phone or code', prefixIcon: Icon(Icons.search)),
++                onChanged: cubit.setSearch,
++              ),
++            ),
++            const SizedBox(width: 10),
++            DateRangeButton(from: state.from, to: state.to, onChanged: (r) => cubit.setDateRange(r.from, r.to)),
++          ]),
+           const SizedBox(height: 16),
+           SizedBox(
+             height: 560,
+             child: SingleChildScrollView(
+               scrollDirection: Axis.horizontal,
+-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: leadStages.map((stage) => _column(stage)).toList()),
++              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: leadStages.map((stage) => _column(context, c, state, cubit, stage)).toList()),
+             ),
+           ),
+           const SizedBox(height: 16),
+           LayoutBuilder(builder: (context, c2) {
+             final twoCol = c2.maxWidth >= 600;
+-            final panels = [_referrersPanel(context), _thisMonthPanel(context, totalThisMonth, joined, conversion)];
++            final panels = [_referrersPanel(c, state), _thisMonthPanel(c, totalThisMonth, joined, conversion)];
+             return twoCol ? Row(children: [Expanded(child: panels[0]), const SizedBox(width: 16), Expanded(child: panels[1])]) : Column(children: [panels[0], const SizedBox(height: 16), panels[1]]);
+           }),
+         ],
+@@ -258,8 +244,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
+     );
+   }
+ 
+-  Widget _referrersPanel(BuildContext context) {
+-    final c = context.colors;
++  Widget _referrersPanel(RepwiseColorSet c, LeadsState state) {
+     return Container(
+       padding: const EdgeInsets.all(16),
+       decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(RepwiseRadius.md), border: Border.all(color: c.line)),
+@@ -268,8 +253,8 @@ class _LeadsScreenState extends State<LeadsScreen> {
+         children: [
+           const Text('Top referrers', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+           const SizedBox(height: 8),
+-          if (_referrals.isEmpty) const EmptyRow('No referrals yet.'),
+-          ..._referrals.take(5).map((r) {
++          if (state.referrals.isEmpty) const EmptyRow('No referrals yet.'),
++          ...state.referrals.take(5).map((r) {
+             final row = (r as Map).cast<String, dynamic>();
+             final member = (row['member'] as Map?)?.cast<String, dynamic>();
+             return ListTile(
+@@ -284,8 +269,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
+     );
+   }
+ 
+-  Widget _thisMonthPanel(BuildContext context, int enquiries, int joined, int conversion) {
+-    final c = context.colors;
++  Widget _thisMonthPanel(RepwiseColorSet c, int enquiries, int joined, int conversion) {
+     return Container(
+       padding: const EdgeInsets.all(16),
+       decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(RepwiseRadius.md), border: Border.all(color: c.line)),
+@@ -316,15 +300,14 @@ class _LeadsScreenState extends State<LeadsScreen> {
+         ],
+       );
+ 
+-  Widget _column(String stage) {
+-    final c = context.colors;
+-    final items = _items.where((l) => (l as Map)['stage'] == stage).toList();
++  Widget _column(BuildContext context, RepwiseColorSet c, LeadsState state, LeadsCubit cubit, String stage) {
++    final items = state.items.where((l) => (l as Map)['stage'] == stage).toList();
+     final acceptsDrop = stage != 'won';
+     return SizedBox(
+       width: 260,
+       child: DragTarget<Map<String, dynamic>>(
+         onWillAcceptWithDetails: (details) => acceptsDrop && details.data['stage'] != stage,
+-        onAcceptWithDetails: (details) => _moveStage(details.data, stage),
++        onAcceptWithDetails: (details) => cubit.moveStage(details.data['_id'].toString(), stage),
+         builder: (context, candidate, rejected) => Container(
+           margin: const EdgeInsets.only(right: 8),
+           decoration: BoxDecoration(
+@@ -341,7 +324,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
+                   CircleAvatar(radius: 11, backgroundColor: c.surface, child: Text('${items.length}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
+                 ]),
+               ),
+-              ...items.map((l) => _kanbanCard((l as Map).cast<String, dynamic>())),
++              ...items.map((l) => _kanbanCard(context, c, cubit, (l as Map).cast<String, dynamic>())),
+               Container(
+                 margin: const EdgeInsets.all(8),
+                 padding: const EdgeInsets.symmetric(vertical: 16),
+@@ -355,8 +338,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
+     );
+   }
+ 
+-  Widget _kanbanCard(Map<String, dynamic> lead) {
+-    final c = context.colors;
++  Widget _kanbanCard(BuildContext context, RepwiseColorSet c, LeadsCubit cubit, Map<String, dynamic> lead) {
+     final followUp = lead['followUpOn']?.toString();
+     final referredBy = (lead['referredBy'] as Map?)?['name']?.toString();
+     final child = Container(
+@@ -397,7 +379,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
+     final tappable = GestureDetector(
+       onTap: () async {
+         final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => LeadDetailSheet(lead: lead)));
+-        if (changed == true) _load();
++        if (changed == true) cubit.load();
+       },
+       child: child,
+     );
+diff --git a/lib/screens/staff/macro_plans/macro_plan_detail_screen.dart b/lib/screens/staff/macro_plans/macro_plan_detail_screen.dart
+new file mode 100644
+index 0000000..29488be
+--- /dev/null
++++ b/lib/screens/staff/macro_plans/macro_plan_detail_screen.dart
+@@ -0,0 +1,375 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import '../../../theme.dart';
++import 'macro_plan_detail_cubit.dart';
++import 'macro_plans_repository.dart';
++
++class _MealItem {
++  final _foodCtrl = TextEditingController();
++  final _qtyCtrl = TextEditingController();
++  final _calCtrl = TextEditingController();
++  final _proteinCtrl = TextEditingController();
++  final _carbsCtrl = TextEditingController();
++  final _fatCtrl = TextEditingController();
++
++  _MealItem();
++  _MealItem.from(Map<String, dynamic> m) {
++    _foodCtrl.text = m['food']?.toString() ?? '';
++    _qtyCtrl.text = m['qty']?.toString() ?? '';
++    _calCtrl.text = (m['calories'] ?? 0).toString();
++    _proteinCtrl.text = (m['protein'] ?? 0).toString();
++    _carbsCtrl.text = (m['carbs'] ?? 0).toString();
++    _fatCtrl.text = (m['fat'] ?? 0).toString();
++  }
++
++  Map<String, dynamic> toJson() => {
++        'food': _foodCtrl.text.trim(),
++        'qty': _qtyCtrl.text.trim(),
++        'calories': num.tryParse(_calCtrl.text) ?? 0,
++        'protein': num.tryParse(_proteinCtrl.text) ?? 0,
++        'carbs': num.tryParse(_carbsCtrl.text) ?? 0,
++        'fat': num.tryParse(_fatCtrl.text) ?? 0,
++      };
++}
++
++class _Meal {
++  final _nameCtrl = TextEditingController();
++  final _timeCtrl = TextEditingController();
++  final List<_MealItem> items = [];
++
++  _Meal();
++  _Meal.from(Map<String, dynamic> m) {
++    _nameCtrl.text = m['name']?.toString() ?? '';
++    _timeCtrl.text = m['time']?.toString() ?? '';
++    for (final i in (m['items'] as List? ?? [])) {
++      items.add(_MealItem.from((i as Map).cast<String, dynamic>()));
++    }
++  }
++
++  Map<String, dynamic> toJson() => {'name': _nameCtrl.text.trim(), 'time': _timeCtrl.text.trim(), 'items': items.map((i) => i.toJson()).toList()};
++}
++
++/// A single macro plan: meta fields (title/goal/targets/notes) + a meal
++/// builder (meals -> food items with calories/protein/carbs/fat). Create mode
++/// (id == null) also offers "save as template" vs "assign directly to a
++/// member" — mirrors web's /macro-plans/new + /macro-plans/[id].
++class MacroPlanDetailScreen extends StatelessWidget {
++  final String? id;
++  final String memberId;
++  final String memberName;
++  final MacroPlansRepository repository;
++  const MacroPlanDetailScreen({super.key, required this.id, this.memberId = '', this.memberName = '', this.repository = const MacroPlansRepository()});
++
++  @override
++  Widget build(BuildContext context) {
++    return BlocProvider(
++      create: (_) {
++        final cubit = MacroPlanDetailCubit(repository, planId: id, prefilledMemberId: memberId, prefilledMemberName: memberName);
++        if (id == null) {
++          cubit.initCreate();
++        } else {
++          cubit.load();
++        }
++        return cubit;
++      },
++      child: _MacroPlanDetailView(isCreate: id == null, memberId: memberId),
++    );
++  }
++}
++
++class _MacroPlanDetailView extends StatefulWidget {
++  final bool isCreate;
++  final String memberId;
++  const _MacroPlanDetailView({required this.isCreate, required this.memberId});
++  @override
++  State<_MacroPlanDetailView> createState() => _MacroPlanDetailViewState();
++}
++
++// All free-text controllers (title/goal targets/notes + the whole meal/food-item
++// tree) live here, since they can't live cheaply in Equatable state — but every
++// structural change (add/remove meal or item, save, status, delete, assign,
++// goal, template-vs-member) goes through MacroPlanDetailCubit, and this class
++// never calls setState.
++class _MacroPlanDetailViewState extends State<_MacroPlanDetailView> {
++  final _titleCtrl = TextEditingController();
++  final _calorieCtrl = TextEditingController();
++  final _proteinCtrl = TextEditingController();
++  final _notesCtrl = TextEditingController();
++  final List<_Meal> _meals = [];
++  List<dynamic>? _consumedInitialMeals;
++
++  Map<String, dynamic> _bodyFromForm(String goal) => {
++        'title': _titleCtrl.text.trim(),
++        'goal': goal,
++        'calorieTarget': num.tryParse(_calorieCtrl.text) ?? 0,
++        'proteinTarget': num.tryParse(_proteinCtrl.text) ?? 0,
++        'notes': _notesCtrl.text,
++        'meals': _meals.where((m) => m._nameCtrl.text.trim().isNotEmpty).map((m) => m.toJson()).toList(),
++      };
++
++  // Runs once per freshly-loaded plan: seeds the meta fields and rebuilds the
++  // local _meals tree from the cubit's raw JSON snapshot.
++  void _consumeInitialMeals(MacroPlanDetailState state) {
++    if (state.initialMeals == null || state.initialMeals == _consumedInitialMeals) return;
++    _consumedInitialMeals = state.initialMeals;
++    final plan = state.plan!;
++    _titleCtrl.text = plan['title']?.toString() ?? '';
++    _calorieCtrl.text = (plan['calorieTarget'] ?? 0).toString();
++    _proteinCtrl.text = (plan['proteinTarget'] ?? 0).toString();
++    _notesCtrl.text = plan['notes']?.toString() ?? '';
++    _meals.clear();
++    for (final m in state.initialMeals!) {
++      _meals.add(_Meal.from((m as Map).cast<String, dynamic>()));
++    }
++    if (_meals.isEmpty) _meals.add(_Meal());
++  }
++
++  // Grows (never shrinks — removals mutate _meals/items directly before
++  // calling the cubit) the local tree to match the cubit's counts.
++  void _syncMeals(List<int> mealItemCounts) {
++    while (_meals.length < mealItemCounts.length) {
++      _meals.add(_Meal());
++    }
++    for (var i = 0; i < mealItemCounts.length && i < _meals.length; i++) {
++      while (_meals[i].items.length < mealItemCounts[i]) {
++        _meals[i].items.add(_MealItem());
++      }
++    }
++  }
++
++  Future<void> _save(BuildContext context, String goal) async {
++    final cubit = context.read<MacroPlanDetailCubit>();
++    await cubit.save(() => _bodyFromForm(goal));
++    if (mounted && cubit.state.done) Navigator.of(context).pop(true);
++  }
++
++  Future<void> _delete(BuildContext context, Map<String, dynamic>? plan) async {
++    final cubit = context.read<MacroPlanDetailCubit>();
++    final confirmed = await showDialog<bool>(
++      context: context,
++      builder: (ctx) => AlertDialog(
++        title: Text('Delete "${plan?['title'] ?? 'this template'}"?'),
++        content: const Text('Plans already assigned to members are not affected.'),
++        actions: [
++          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
++          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete', style: TextStyle(color: Colors.red))),
++        ],
++      ),
++    );
++    if (confirmed != true) return;
++    final ok = await cubit.delete();
++    if (ok && mounted) Navigator.of(context).pop(true);
++  }
++
++  Future<void> _assignToMember(BuildContext context) async {
++    final cubit = context.read<MacroPlanDetailCubit>();
++    final member = await _pickMember(context, cubit);
++    if (member == null) return;
++    final error = await cubit.assign(member['_id'].toString(), member['name']?.toString() ?? '');
++    if (!mounted) return;
++    if (error != null) {
++      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
++    } else {
++      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Assigned to ${member['name']}')));
++      Navigator.of(context).pop(true);
++    }
++  }
++
++  Future<Map<String, dynamic>?> _pickMember(BuildContext context, MacroPlanDetailCubit cubit) async {
++    final searchCtrl = TextEditingController();
++    List<dynamic> results = [];
++    return showDialog<Map<String, dynamic>>(
++      context: context,
++      builder: (ctx) => StatefulBuilder(builder: (ctx, setSheetState) {
++        return AlertDialog(
++          title: const Text('Search member'),
++          content: SizedBox(
++            width: 320,
++            height: 320,
++            child: Column(
++              children: [
++                TextField(
++                  controller: searchCtrl,
++                  autofocus: true,
++                  decoration: const InputDecoration(hintText: 'Name, phone or code', prefixIcon: Icon(Icons.search)),
++                  onChanged: (v) async {
++                    if (v.trim().length < 2) return;
++                    final r = await cubit.searchMembers(v);
++                    setSheetState(() => results = r);
++                  },
++                ),
++                const SizedBox(height: 8),
++                Expanded(
++                  child: ListView(
++                    children: results.map((m) {
++                      final mm = (m as Map).cast<String, dynamic>();
++                      return ListTile(
++                        title: Text(mm['name']?.toString() ?? ''),
++                        subtitle: Text('${mm['code'] ?? ''} · ${mm['phone'] ?? ''}'),
++                        onTap: () => Navigator.pop(ctx, mm),
++                      );
++                    }).toList(),
++                  ),
++                ),
++              ],
++            ),
++          ),
++          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel'))],
++        );
++      }),
++    );
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final c = context.colors;
++    return BlocBuilder<MacroPlanDetailCubit, MacroPlanDetailState>(
++      builder: (context, state) {
++        final cubit = context.read<MacroPlanDetailCubit>();
++        _consumeInitialMeals(state);
++        _syncMeals(state.mealItemCounts);
++        final isTemplate = widget.isCreate ? state.asTemplate : state.plan?['isTemplate'] == true;
++        return Scaffold(
++          appBar: AppBar(
++            title: Text(widget.isCreate ? 'New macro plan' : (state.plan?['title']?.toString() ?? 'Macro plan')),
++            actions: widget.isCreate || state.loading
++                ? null
++                : [
++                    if (isTemplate) IconButton(icon: const Icon(Icons.person_add_alt_outlined), tooltip: 'Assign to member', onPressed: () => _assignToMember(context)),
++                    IconButton(icon: Icon(state.plan?['status'] == 'active' ? Icons.archive_outlined : Icons.unarchive_outlined), tooltip: 'Toggle status', onPressed: cubit.toggleStatus),
++                    if (isTemplate) IconButton(icon: const Icon(Icons.delete_outline), tooltip: 'Delete', onPressed: () => _delete(context, state.plan)),
++                  ],
++          ),
++          body: state.loading
++              ? const Center(child: CircularProgressIndicator())
++              : state.error != null && state.plan == null && !widget.isCreate
++                  ? Center(child: Text(state.error!, style: TextStyle(color: c.danger)))
++                  : ListView(
++                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
++                      children: [
++                        if (widget.isCreate && widget.memberId.isEmpty) ...[
++                          SwitchListTile(
++                            contentPadding: EdgeInsets.zero,
++                            title: const Text('Save as reusable template'),
++                            subtitle: const Text('Off = assign directly to a member'),
++                            value: state.asTemplate,
++                            onChanged: cubit.setAsTemplate,
++                          ),
++                          if (!state.asTemplate) ...[
++                            const SizedBox(height: 8),
++                            if (state.selectedMember == null)
++                              OutlinedButton.icon(
++                                onPressed: () async {
++                                  final m = await _pickMember(context, cubit);
++                                  if (m != null) cubit.setSelectedMember(m);
++                                },
++                                icon: const Icon(Icons.search),
++                                label: const Text('Search member'),
++                              )
++                            else
++                              Container(
++                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
++                                decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(RepwiseRadius.md)),
++                                child: Row(children: [
++                                  Expanded(
++                                    child: Column(
++                                      crossAxisAlignment: CrossAxisAlignment.start,
++                                      children: [
++                                        Text(state.selectedMember!['name']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
++                                        Text('${state.selectedMember!['code'] ?? ''} · ${state.selectedMember!['phone'] ?? ''}', style: TextStyle(color: c.muted, fontSize: 12)),
++                                      ],
++                                    ),
++                                  ),
++                                  TextButton(onPressed: cubit.clearSelectedMember, child: const Text('Change')),
++                                ]),
++                              ),
++                          ],
++                          const SizedBox(height: 12),
++                        ],
++                        TextField(controller: _titleCtrl, decoration: const InputDecoration(labelText: 'Title')),
++                        const SizedBox(height: 12),
++                        DropdownButtonFormField<String>(
++                          initialValue: state.goal,
++                          decoration: const InputDecoration(labelText: 'Goal'),
++                          items: dietGoals.map((g) => DropdownMenuItem(value: g, child: Text(dietGoalLabels[g]!))).toList(),
++                          onChanged: (v) => cubit.setGoal(v ?? state.goal),
++                        ),
++                        const SizedBox(height: 12),
++                        Row(children: [
++                          Expanded(child: TextField(controller: _calorieCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Calorie target (kcal)'))),
++                          const SizedBox(width: 10),
++                          Expanded(child: TextField(controller: _proteinCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Protein target (g)'))),
++                        ]),
++                        const SizedBox(height: 12),
++                        TextField(controller: _notesCtrl, maxLines: 3, decoration: const InputDecoration(labelText: 'Notes')),
++                        const SizedBox(height: 20),
++                        Row(children: [
++                          const Expanded(child: Text('Meals', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
++                          TextButton.icon(onPressed: cubit.addMeal, icon: const Icon(Icons.add), label: const Text('Add meal')),
++                        ]),
++                        ..._meals.asMap().entries.map((e) => _mealCard(c, cubit, e.key, e.value)),
++                        if (state.error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(state.error!, style: TextStyle(color: c.danger))),
++                        const SizedBox(height: 16),
++                        ElevatedButton(
++                          onPressed: state.saving ? null : () => _save(context, state.goal),
++                          child: state.saving
++                              ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
++                              : Text(widget.isCreate ? (state.asTemplate ? 'Save template' : 'Save and assign') : 'Save changes'),
++                        ),
++                      ],
++                    ),
++        );
++      },
++    );
++  }
++
++  Widget _mealCard(RepwiseColorSet c, MacroPlanDetailCubit cubit, int index, _Meal meal) {
++    return Container(
++      margin: const EdgeInsets.only(top: 10),
++      padding: const EdgeInsets.all(12),
++      decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(RepwiseRadius.md), border: Border.all(color: c.line)),
++      child: Column(
++        crossAxisAlignment: CrossAxisAlignment.start,
++        children: [
++          Row(children: [
++            Expanded(child: TextField(controller: meal._nameCtrl, decoration: const InputDecoration(labelText: 'Meal name', isDense: true))),
++            const SizedBox(width: 8),
++            SizedBox(width: 90, child: TextField(controller: meal._timeCtrl, decoration: const InputDecoration(labelText: 'Time', isDense: true))),
++            IconButton(
++              icon: const Icon(Icons.close, size: 18),
++              onPressed: () {
++                _meals.removeAt(index);
++                cubit.removeMeal(index);
++              },
++            ),
++          ]),
++          ...meal.items.asMap().entries.map((e) => _itemRow(c, cubit, index, meal, e.key, e.value)),
++          Align(
++            alignment: Alignment.centerLeft,
++            child: TextButton.icon(onPressed: () => cubit.addItem(index), icon: const Icon(Icons.add, size: 16), label: const Text('Add food item')),
++          ),
++        ],
++      ),
++    );
++  }
++
++  Widget _itemRow(RepwiseColorSet c, MacroPlanDetailCubit cubit, int mealIndex, _Meal meal, int index, _MealItem item) {
++    return Padding(
++      padding: const EdgeInsets.only(top: 6),
++      child: Row(children: [
++        Expanded(flex: 3, child: TextField(controller: item._foodCtrl, decoration: const InputDecoration(labelText: 'Food', isDense: true))),
++        const SizedBox(width: 6),
++        Expanded(flex: 2, child: TextField(controller: item._qtyCtrl, decoration: const InputDecoration(labelText: 'Qty', isDense: true))),
++        const SizedBox(width: 6),
++        Expanded(flex: 2, child: TextField(controller: item._calCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Kcal', isDense: true))),
++        IconButton(
++          icon: const Icon(Icons.close, size: 16),
++          onPressed: () {
++            meal.items.removeAt(index);
++            cubit.removeItem(mealIndex);
++          },
++        ),
++      ]),
++    );
++  }
++}
+diff --git a/lib/screens/staff/macro_plans/macro_plans_cubit.dart b/lib/screens/staff/macro_plans/macro_plans_cubit.dart
+new file mode 100644
+index 0000000..b114cc0
+--- /dev/null
++++ b/lib/screens/staff/macro_plans/macro_plans_cubit.dart
+@@ -0,0 +1,76 @@
++import 'package:equatable/equatable.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import '../../../core/api_error.dart';
++import '../../../core/safe_cubit.dart';
++import 'macro_plans_repository.dart';
++
++class MacroPlansState extends Equatable {
++  final String scope; // 'templates' | 'assigned'
++  final String q;
++  final List<dynamic> items;
++  final bool loading;
++  final bool firstLoad;
++  final String? error;
++  final String? snackbarError;
++
++  const MacroPlansState({this.scope = 'templates', this.q = '', this.items = const [], this.loading = true, this.firstLoad = true, this.error, this.snackbarError});
++
++  MacroPlansState copyWith({
++    String? scope,
++    String? q,
++    List<dynamic>? items,
++    bool? loading,
++    bool? firstLoad,
++    String? error,
++    bool clearError = false,
++    String? snackbarError,
++    bool clearSnackbarError = false,
++  }) {
++    return MacroPlansState(
++      scope: scope ?? this.scope,
++      q: q ?? this.q,
++      items: items ?? this.items,
++      loading: loading ?? this.loading,
++      firstLoad: firstLoad ?? this.firstLoad,
++      error: clearError ? null : (error ?? this.error),
++      snackbarError: clearSnackbarError ? null : (snackbarError ?? this.snackbarError),
++    );
++  }
++
++  @override
++  List<Object?> get props => [scope, q, items, loading, firstLoad, error, snackbarError];
++}
++
++class MacroPlansCubit extends SafeCubit<MacroPlansState> {
++  final MacroPlansRepository _repo;
++  final String memberId;
++  MacroPlansCubit(this._repo, {this.memberId = ''}) : super(MacroPlansState(scope: memberId.isNotEmpty ? 'assigned' : 'templates'));
++
++  Future<void> load() async {
++    emit(state.copyWith(loading: true, clearError: true));
++    try {
++      final items = await _repo.fetchList(scope: state.scope, memberId: memberId, q: state.q);
++      emit(state.copyWith(items: items, loading: false, firstLoad: false));
++    } on ApiError catch (e) {
++      if (state.firstLoad) {
++        emit(state.copyWith(error: e.message, loading: false, firstLoad: false));
++      } else {
++        emit(state.copyWith(snackbarError: e.message, loading: false, firstLoad: false));
++      }
++    }
++  }
++
++  void setScope(String scope) {
++    if (scope == state.scope) return;
++    emit(state.copyWith(scope: scope));
++    load();
++  }
++
++  void setSearch(String q) {
++    if (q == state.q) return;
++    emit(state.copyWith(q: q));
++    load();
++  }
++
++  void clearSnackbarError() => emit(state.copyWith(clearSnackbarError: true));
++}
+diff --git a/lib/screens/staff/macro_plans/macro_plans_repository.dart b/lib/screens/staff/macro_plans/macro_plans_repository.dart
+new file mode 100644
+index 0000000..c6d4d9b
+--- /dev/null
++++ b/lib/screens/staff/macro_plans/macro_plans_repository.dart
+@@ -0,0 +1,46 @@
++import '../../../staff_api_client.dart';
++
++const dietGoals = ['weight_loss', 'weight_gain', 'muscle_gain', 'maintenance', 'general'];
++const dietGoalLabels = {'weight_loss': 'Weight loss', 'weight_gain': 'Weight gain', 'muscle_gain': 'Muscle gain', 'maintenance': 'Maintenance', 'general': 'General'};
++
++/// Macro/calorie-tracked diet plans — web calls this "Macro plans"; the
++/// backend file is (confusingly) dietPlans.ts, mounted at /diet-plans. Not
++/// the same thing as carePlans.ts's free-text "Diet plans"/"Workout plans".
++class MacroPlansRepository {
++  const MacroPlansRepository();
++
++  Future<List<dynamic>> fetchList({required String scope, String memberId = '', String q = ''}) async {
++    final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/diet-plans', query: {'scope': scope, 'memberId': memberId, 'q': q});
++    return (r['items'] as List?) ?? [];
++  }
++
++  Future<Map<String, dynamic>> fetchOne(String id) async {
++    final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/diet-plans/$id');
++    return (r['plan'] as Map).cast<String, dynamic>();
++  }
++
++  Future<Map<String, dynamic>> create(Map<String, dynamic> body) async {
++    final r = await StaffApiClient.instance.post<Map<String, dynamic>>('/diet-plans', body);
++    return (r['plan'] as Map).cast<String, dynamic>();
++  }
++
++  Future<Map<String, dynamic>> update(String id, Map<String, dynamic> body) async {
++    final r = await StaffApiClient.instance.patch<Map<String, dynamic>>('/diet-plans/$id', body);
++    return (r['plan'] as Map).cast<String, dynamic>();
++  }
++
++  Future<void> delete(String id) => StaffApiClient.instance.delete('/diet-plans/$id');
++
++  /// Copies a template into a brand-new plan assigned to this member — unlike
++  /// carePlans.ts's assign (which replaces a shared member list in place),
++  /// this creates a separate, independently-editable plan.
++  Future<Map<String, dynamic>> assign(String templateId, String memberId) async {
++    final r = await StaffApiClient.instance.post<Map<String, dynamic>>('/diet-plans/$templateId/assign', {'memberId': memberId});
++    return (r['plan'] as Map).cast<String, dynamic>();
++  }
++
++  Future<List<dynamic>> searchMembers(String q) async {
++    final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/members/search', query: {'q': q.trim()});
++    return (r['items'] as List?) ?? [];
++  }
++}
+diff --git a/lib/screens/staff/macro_plans/macro_plans_screen.dart b/lib/screens/staff/macro_plans/macro_plans_screen.dart
+new file mode 100644
+index 0000000..a15a2bf
+--- /dev/null
++++ b/lib/screens/staff/macro_plans/macro_plans_screen.dart
+@@ -0,0 +1,127 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import '../../../theme.dart';
++import '../../../widgets/common.dart';
++import 'macro_plan_detail_screen.dart';
++import 'macro_plans_cubit.dart';
++import 'macro_plans_repository.dart';
++
++/// Macro/calorie-tracked diet plans list — templates vs assigned-to-members,
++/// mirrors web's MacroPlansList. See macro_plans_repository.dart for why this
++/// is a separate module from carePlans' simple "Diet plans"/"Workout plans".
++class MacroPlansScreen extends StatelessWidget {
++  final String memberId;
++  final String memberName;
++  const MacroPlansScreen({super.key, this.memberId = '', this.memberName = ''});
++
++  @override
++  Widget build(BuildContext context) {
++    return BlocProvider(
++      create: (_) => MacroPlansCubit(const MacroPlansRepository(), memberId: memberId)..load(),
++      child: _MacroPlansView(memberId: memberId, memberName: memberName),
++    );
++  }
++}
++
++class _MacroPlansView extends StatelessWidget {
++  final String memberId;
++  final String memberName;
++  const _MacroPlansView({required this.memberId, required this.memberName});
++
++  Future<void> _createPlan(BuildContext context) async {
++    final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => MacroPlanDetailScreen(id: null, memberId: memberId)));
++    if (changed == true) context.read<MacroPlansCubit>().load();
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final c = context.colors;
++    return BlocConsumer<MacroPlansCubit, MacroPlansState>(
++      listenWhen: (prev, next) => prev.snackbarError != next.snackbarError && next.snackbarError != null,
++      listener: (context, state) {
++        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.snackbarError!)));
++        context.read<MacroPlansCubit>().clearSnackbarError();
++      },
++      builder: (context, state) {
++        final cubit = context.read<MacroPlansCubit>();
++        if (state.loading && state.firstLoad) return const Scaffold(body: Center(child: CircularProgressIndicator()));
++        if (state.error != null && state.firstLoad) return Scaffold(body: Center(child: Text(state.error!, style: TextStyle(color: c.danger))));
++        return Scaffold(
++          appBar: AppBar(title: const Text('Macro plans')),
++          floatingActionButton: FloatingActionButton.extended(
++            heroTag: 'macroplans-fab',
++            onPressed: () => _createPlan(context),
++            icon: const Icon(Icons.add),
++            label: const Text('New macro plan'),
++          ),
++          body: Column(
++            children: [
++              if (memberName.isNotEmpty)
++                Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 0), child: Text('Showing plans for $memberName', style: TextStyle(color: c.muted, fontSize: 13))),
++              Padding(
++                padding: const EdgeInsets.all(16),
++                child: Column(
++                  children: [
++                    SizedBox(
++                      width: double.infinity,
++                      child: SegmentedButton<String>(
++                        segments: const [
++                          ButtonSegment(value: 'templates', label: Text('Templates')),
++                          ButtonSegment(value: 'assigned', label: Text('Assigned to members')),
++                        ],
++                        selected: {state.scope},
++                        onSelectionChanged: (s) => cubit.setScope(s.first),
++                      ),
++                    ),
++                    const SizedBox(height: 10),
++                    TextField(
++                      decoration: const InputDecoration(hintText: 'Search title…', prefixIcon: Icon(Icons.search), isDense: true),
++                      onChanged: cubit.setSearch,
++                    ),
++                  ],
++                ),
++              ),
++              if (state.loading) const LinearProgressIndicator(minHeight: 2),
++              Expanded(
++                child: RefreshIndicator(
++                  onRefresh: cubit.load,
++                  child: ListView(
++                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 90),
++                    children: [
++                      if (state.items.isEmpty)
++                        EmptyRow(state.scope == 'templates' ? 'No templates yet.' : 'No plans assigned yet.')
++                      else
++                        ...state.items.map((p) {
++                          final m = (p as Map).cast<String, dynamic>();
++                          final member = (m['memberId'] is Map) ? (m['memberId'] as Map).cast<String, dynamic>() : null;
++                          final calorie = (m['calorieTarget'] ?? 0) as num;
++                          final protein = (m['proteinTarget'] ?? 0) as num;
++                          return Container(
++                            margin: const EdgeInsets.only(bottom: 8),
++                            decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(RepwiseRadius.md), border: Border.all(color: c.line)),
++                            child: ListTile(
++                              title: Text(m['title']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
++                              subtitle: Text(
++                                '${dietGoalLabels[m['goal']] ?? ''}'
++                                '${member != null ? ' · ${member['name']}' : ''}'
++                                '${calorie > 0 || protein > 0 ? ' · ${calorie > 0 ? '$calorie kcal' : ''}${calorie > 0 && protein > 0 ? ', ' : ''}${protein > 0 ? '${protein}g protein' : ''}' : ''}',
++                              ),
++                              trailing: StatusBadge.fromStatus(m['status']?.toString() ?? 'active'),
++                              onTap: () async {
++                                final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => MacroPlanDetailScreen(id: m['_id'].toString(), memberId: memberId)));
++                                if (changed == true) cubit.load();
++                              },
++                            ),
++                          );
++                        }),
++                    ],
++                  ),
++                ),
++              ),
++            ],
++          ),
++        );
++      },
++    );
++  }
++}
+diff --git a/lib/screens/staff/members/admission_screen.dart b/lib/screens/staff/members/admission_screen.dart
+index c148169..91863e3 100644
+--- a/lib/screens/staff/members/admission_screen.dart
++++ b/lib/screens/staff/members/admission_screen.dart
+@@ -1,153 +1,120 @@
+ import 'package:flutter/material.dart';
+-import '../../../core/api_error.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
+ import '../../../format.dart';
+-import '../../../staff_api_client.dart';
+ import '../../../theme.dart';
+ import '../plans/plans_screen.dart' show planColorSwatches;
+-
+-const paymentMethods = ['cash', 'upi', 'card', 'bank'];
++import 'admission_cubit.dart';
++import 'admission_repository.dart';
+ 
+ /// New member admission — a 3-step wizard (profile → plan → payment) matching
+ /// the mockup's step-circle header and color-striped plan cards. One POST
+ /// /members call at the end carries the whole thing (profile + optional plan
+ /// sale + payment) in one transaction; the PIN is shown once on success.
+-class AdmissionScreen extends StatefulWidget {
++class AdmissionScreen extends StatelessWidget {
+   /// When opened from a lead's "Mark joined" action, passing this links the
+   /// lead to the new member — members.ts flips the lead to stage 'won' itself.
+   final String? leadId;
+   final String? prefillName;
+   final String? prefillPhone;
+-  const AdmissionScreen({super.key, this.leadId, this.prefillName, this.prefillPhone});
++  final AdmissionRepository repository;
++  const AdmissionScreen({super.key, this.leadId, this.prefillName, this.prefillPhone, this.repository = const AdmissionRepository()});
++
++  @override
++  Widget build(BuildContext context) {
++    return BlocProvider(
++      create: (_) => AdmissionCubit(repository, prefillName: prefillName, prefillPhone: prefillPhone, leadId: leadId)..loadPlans(),
++      child: const _AdmissionView(),
++    );
++  }
++}
++
++class _AdmissionView extends StatefulWidget {
++  const _AdmissionView();
+   @override
+-  State<AdmissionScreen> createState() => _AdmissionScreenState();
++  State<_AdmissionView> createState() => _AdmissionViewState();
+ }
+ 
+-class _AdmissionScreenState extends State<AdmissionScreen> {
+-  int _step = 0;
+-  late final _nameCtrl = TextEditingController(text: widget.prefillName ?? '');
+-  late final _phoneCtrl = TextEditingController(text: widget.prefillPhone ?? '');
++// Only manages TextEditingController lifecycle — never calls setState; all
++// real state lives in AdmissionCubit.
++class _AdmissionViewState extends State<_AdmissionView> {
++  late final _nameCtrl = TextEditingController(text: context.read<AdmissionCubit>().state.name);
++  late final _phoneCtrl = TextEditingController(text: context.read<AdmissionCubit>().state.phone);
+   final _emailCtrl = TextEditingController();
+   final _discountCtrl = TextEditingController(text: '0');
+   final _paymentCtrl = TextEditingController();
+-  List<dynamic> _plans = [];
+-  String? _planId;
+-  String _method = 'cash';
+-  bool _consent = false;
+-  bool _whatsapp = false;
+-  String? _error;
+-  bool _saving = false;
+-  bool _loadingPlans = true;
+ 
+   @override
+-  void initState() {
+-    super.initState();
+-    _loadPlans();
+-  }
+-
+-  Future<void> _loadPlans() async {
+-    try {
+-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/plans');
+-      if (mounted) setState(() => _plans = ((r['items'] as List?) ?? []).where((p) => (p as Map)['active'] != false).toList());
+-    } on ApiError catch (_) {
+-    } finally {
+-      if (mounted) setState(() => _loadingPlans = false);
+-    }
+-  }
+-
+-  Map<String, dynamic>? get _selectedPlan => _plans.cast<Map<String, dynamic>?>().firstWhere((p) => p?['_id'] == _planId, orElse: () => null);
+-
+-  int get _discountPaise => ((double.tryParse(_discountCtrl.text) ?? 0) * 100).round();
+-  int get _planTotal {
+-    final plan = _selectedPlan;
+-    if (plan == null) return 0;
+-    final price = (plan['price'] as num?)?.toInt() ?? 0;
+-    final joining = (plan['joiningFee'] as num?)?.toInt() ?? 0;
+-    return (price + joining - _discountPaise).clamp(0, 1 << 30);
++  void dispose() {
++    _nameCtrl.dispose();
++    _phoneCtrl.dispose();
++    _emailCtrl.dispose();
++    _discountCtrl.dispose();
++    _paymentCtrl.dispose();
++    super.dispose();
+   }
+ 
+-  bool get _step1Valid => _nameCtrl.text.trim().isNotEmpty && _phoneCtrl.text.trim().length == 10 && _consent;
+-
+-  Future<void> _finish() async {
+-    setState(() {
+-      _error = null;
+-      _saving = true;
+-    });
+-    try {
+-      final body = <String, dynamic>{
+-        'name': _nameCtrl.text.trim(),
+-        'phone': _phoneCtrl.text.trim(),
+-        'email': _emailCtrl.text.trim(),
+-        'consent': {'given': true, 'whatsapp': _whatsapp},
+-        if (widget.leadId != null) 'leadId': widget.leadId,
+-      };
+-      if (_planId != null) {
+-        body['planId'] = _planId;
+-        body['discount'] = _discountPaise;
+-        final payAmount = double.tryParse(_paymentCtrl.text) ?? 0;
+-        if (payAmount > 0) body['payment'] = {'amount': (payAmount * 100).round(), 'method': _method};
+-      }
+-      final r = await StaffApiClient.instance.post<Map<String, dynamic>>('/members', body);
+-      final member = (r['member'] as Map).cast<String, dynamic>();
+-      if (mounted) {
+-        await showDialog<void>(
+-          context: context,
+-          builder: (context) => AlertDialog(
+-            title: const Text('Member admitted'),
+-            content: Text('${member['name']} — code ${member['code']}\nPIN: ${member['pin']}\n\nShare this PIN with the member for check-in.'),
+-            actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
+-          ),
+-        );
+-        if (mounted) Navigator.of(context).pop(true);
+-      }
+-    } on ApiError catch (e) {
+-      setState(() => _error = e.message);
+-    } finally {
+-      if (mounted) setState(() => _saving = false);
+-    }
++  Future<void> _finish(BuildContext context) async {
++    final cubit = context.read<AdmissionCubit>();
++    final member = await cubit.finish();
++    if (member == null || !mounted) return;
++    await showDialog<void>(
++      context: context,
++      builder: (context) => AlertDialog(
++        title: const Text('Member admitted'),
++        content: Text('${member['name']} — code ${member['code']}\nPIN: ${member['pin']}\n\nShare this PIN with the member for check-in.'),
++        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK'))],
++      ),
++    );
++    if (mounted) Navigator.of(context).pop(true);
+   }
+ 
+   @override
+   Widget build(BuildContext context) {
+     final c = context.colors;
+-    return Scaffold(
+-      backgroundColor: c.bg,
+-      appBar: AppBar(
+-        leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(context).pop(false)),
+-        title: const Text('New admission'),
+-        actions: [Padding(padding: const EdgeInsets.only(right: 16), child: Center(child: Text('Step ${_step + 1} of 3', style: TextStyle(color: c.muted))))],
+-      ),
+-      body: Column(
+-        children: [
+-          _stepHeader(c),
+-          Expanded(
+-            child: SingleChildScrollView(
+-              padding: const EdgeInsets.all(16),
+-              child: switch (_step) {
+-                0 => _profileStep(c),
+-                1 => _planStep(c),
+-                _ => _paymentStep(c),
+-              },
+-            ),
++    return BlocBuilder<AdmissionCubit, AdmissionState>(
++      builder: (context, state) {
++        final cubit = context.read<AdmissionCubit>();
++        return Scaffold(
++          backgroundColor: c.bg,
++          appBar: AppBar(
++            leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(context).pop(false)),
++            title: const Text('New admission'),
++            actions: [Padding(padding: const EdgeInsets.only(right: 16), child: Center(child: Text('Step ${state.step + 1} of 3', style: TextStyle(color: c.muted))))],
+           ),
+-          _bottomBar(c),
+-        ],
+-      ),
++          body: Column(
++            children: [
++              _stepHeader(c, state, cubit),
++              Expanded(
++                child: SingleChildScrollView(
++                  padding: const EdgeInsets.all(16),
++                  child: switch (state.step) {
++                    0 => _profileStep(c, state, cubit),
++                    1 => _planStep(c, state, cubit),
++                    _ => _paymentStep(c, state, cubit),
++                  },
++                ),
++              ),
++              _bottomBar(context, c, state, cubit),
++            ],
++          ),
++        );
++      },
+     );
+   }
+ 
+-  Widget _stepHeader(RepwiseColorSet c) {
++  Widget _stepHeader(RepwiseColorSet c, AdmissionState state, AdmissionCubit cubit) {
+     return Padding(
+       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+       child: Row(
+         children: List.generate(5, (i) {
+           if (i.isOdd) {
+             final stepIndex = (i - 1) ~/ 2;
+-            final filled = stepIndex < _step;
++            final filled = stepIndex < state.step;
+             return Expanded(child: Container(height: 3, color: filled ? c.accent : c.line));
+           }
+           final stepIndex = i ~/ 2;
+-          final done = stepIndex < _step;
+-          final active = stepIndex == _step;
++          final done = stepIndex < state.step;
++          final active = stepIndex == state.step;
+           final circle = CircleAvatar(
+             radius: 14,
+             backgroundColor: done ? RepwiseColors.lime : (active ? c.accent : c.surface2),
+@@ -155,31 +122,31 @@ class _AdmissionScreenState extends State<AdmissionScreen> {
+           );
+           // Only completed steps are tappable to jump back — the step ahead
+           // still needs its own validation (name/phone/consent, a plan, etc).
+-          return done ? InkWell(borderRadius: BorderRadius.circular(14), onTap: () => setState(() => _step = stepIndex), child: circle) : circle;
++          return done ? InkWell(borderRadius: BorderRadius.circular(14), onTap: () => cubit.goToStep(stepIndex), child: circle) : circle;
+         }),
+       ),
+     );
+   }
+ 
+-  Widget _profileStep(RepwiseColorSet c) {
++  Widget _profileStep(RepwiseColorSet c, AdmissionState state, AdmissionCubit cubit) {
+     return Column(
+       crossAxisAlignment: CrossAxisAlignment.start,
+       children: [
+         Text('Member details', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: c.ink)),
+         const SizedBox(height: 16),
+-        TextField(controller: _nameCtrl, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Full name')),
++        TextField(controller: _nameCtrl, onChanged: cubit.setName, decoration: const InputDecoration(labelText: 'Full name')),
+         const SizedBox(height: 12),
+-        TextField(controller: _phoneCtrl, keyboardType: TextInputType.phone, maxLength: 10, onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Mobile number', counterText: '')),
++        TextField(controller: _phoneCtrl, keyboardType: TextInputType.phone, maxLength: 10, onChanged: cubit.setPhone, decoration: const InputDecoration(labelText: 'Mobile number', counterText: '')),
+         const SizedBox(height: 12),
+-        TextField(controller: _emailCtrl, decoration: const InputDecoration(labelText: 'Email (optional)')),
++        TextField(controller: _emailCtrl, onChanged: cubit.setEmail, decoration: const InputDecoration(labelText: 'Email (optional)')),
+         const SizedBox(height: 16),
+-        CheckboxListTile(contentPadding: EdgeInsets.zero, title: const Text('Member consents to their data being stored'), value: _consent, onChanged: (v) => setState(() => _consent = v ?? false)),
+-        CheckboxListTile(contentPadding: EdgeInsets.zero, title: const Text('Opt in to WhatsApp messages'), value: _whatsapp, onChanged: (v) => setState(() => _whatsapp = v ?? false)),
++        CheckboxListTile(contentPadding: EdgeInsets.zero, title: const Text('Member consents to their data being stored'), value: state.consent, onChanged: (v) => cubit.setConsent(v ?? false)),
++        CheckboxListTile(contentPadding: EdgeInsets.zero, title: const Text('Opt in to WhatsApp messages'), value: state.whatsapp, onChanged: (v) => cubit.setWhatsapp(v ?? false)),
+       ],
+     );
+   }
+ 
+-  Widget _planStep(RepwiseColorSet c) {
++  Widget _planStep(RepwiseColorSet c, AdmissionState state, AdmissionCubit cubit) {
+     return Column(
+       crossAxisAlignment: CrossAxisAlignment.start,
+       children: [
+@@ -187,24 +154,24 @@ class _AdmissionScreenState extends State<AdmissionScreen> {
+           padding: const EdgeInsets.all(12),
+           decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(RepwiseRadius.md), border: Border.all(color: c.line)),
+           child: Row(children: [
+-            CircleAvatar(backgroundColor: c.accentSoft, child: Text(_nameCtrl.text.isNotEmpty ? _nameCtrl.text.trim()[0].toUpperCase() : '?', style: TextStyle(color: c.accent, fontWeight: FontWeight.w700))),
++            CircleAvatar(backgroundColor: c.accentSoft, child: Text(state.name.isNotEmpty ? state.name.trim()[0].toUpperCase() : '?', style: TextStyle(color: c.accent, fontWeight: FontWeight.w700))),
+             const SizedBox(width: 12),
+-            Expanded(child: Text(_nameCtrl.text.trim(), style: const TextStyle(fontWeight: FontWeight.w700))),
+-            TextButton(onPressed: () => setState(() => _step = 0), child: const Text('Edit')),
++            Expanded(child: Text(state.name.trim(), style: const TextStyle(fontWeight: FontWeight.w700))),
++            TextButton(onPressed: () => cubit.goToStep(0), child: const Text('Edit')),
+           ]),
+         ),
+         const SizedBox(height: 16),
+         Text('Choose a plan', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: c.ink)),
+         Text('Or save details now and sell a plan later.', style: TextStyle(color: c.muted)),
+         const SizedBox(height: 12),
+-        if (_loadingPlans)
++        if (state.loadingPlans)
+           const Center(child: CircularProgressIndicator())
+-        else if (_plans.isEmpty)
++        else if (state.plans.isEmpty)
+           Text('No plans set up yet — add one from Plans first, or save this member without a plan.', style: TextStyle(color: c.muted))
+         else
+-          ..._plans.map((p) {
++          ...state.plans.map((p) {
+             final plan = (p as Map).cast<String, dynamic>();
+-            final selected = _planId == plan['_id'];
++            final selected = state.planId == plan['_id'];
+             final stripe = planColorSwatches[plan['color']] ?? c.accent;
+             return Container(
+               margin: const EdgeInsets.only(bottom: 10),
+@@ -215,8 +182,8 @@ class _AdmissionScreenState extends State<AdmissionScreen> {
+               ),
+               child: RadioListTile<String>(
+                 value: plan['_id'].toString(),
+-                groupValue: _planId,
+-                onChanged: (v) => setState(() => _planId = v),
++                groupValue: state.planId,
++                onChanged: cubit.setPlanId,
+                 secondary: Container(width: 4, height: 40, color: stripe),
+                 title: Text(plan['name']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
+                 subtitle: Text(plan['kind'] == 'pt' ? '${plan['sessions']} sessions' : (plan['months'] ?? 0) > 0 ? '${plan['months']} months' : '${plan['days']} days'),
+@@ -224,10 +191,10 @@ class _AdmissionScreenState extends State<AdmissionScreen> {
+               ),
+             );
+           }),
+-        if (_planId != null) ...[
++        if (state.planId != null) ...[
+           const SizedBox(height: 8),
+           Row(children: [
+-            Expanded(child: TextField(decoration: const InputDecoration(labelText: 'Discount (₹)'), controller: _discountCtrl, keyboardType: TextInputType.number, onChanged: (_) => setState(() {}))),
++            Expanded(child: TextField(decoration: const InputDecoration(labelText: 'Discount (₹)'), controller: _discountCtrl, keyboardType: TextInputType.number, onChanged: cubit.setDiscountText)),
+           ]),
+           const SizedBox(height: 12),
+           Container(
+@@ -236,9 +203,9 @@ class _AdmissionScreenState extends State<AdmissionScreen> {
+             child: Column(
+               crossAxisAlignment: CrossAxisAlignment.start,
+               children: [
+-                _priceRow(c, _selectedPlan?['name']?.toString() ?? '', inr(((_selectedPlan?['price'] ?? 0) as num) / 100)),
+-                _priceRow(c, 'Joining fee', inr(((_selectedPlan?['joiningFee'] ?? 0) as num) / 100)),
+-                if (_discountPaise > 0) _priceRow(c, 'Discount', '− ${inr(_discountPaise / 100)}', color: c.ok),
++                _priceRow(c, state.selectedPlan?['name']?.toString() ?? '', inr(((state.selectedPlan?['price'] ?? 0) as num) / 100)),
++                _priceRow(c, 'Joining fee', inr(((state.selectedPlan?['joiningFee'] ?? 0) as num) / 100)),
++                if (state.discountPaise > 0) _priceRow(c, 'Discount', '− ${inr(state.discountPaise / 100)}', color: c.ok),
+               ],
+             ),
+           ),
+@@ -252,29 +219,30 @@ class _AdmissionScreenState extends State<AdmissionScreen> {
+         child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(label, style: TextStyle(color: c.ink2)), Text(value, style: TextStyle(fontWeight: FontWeight.w700, color: color))]),
+       );
+ 
+-  Widget _paymentStep(RepwiseColorSet c) {
+-    if (_planId == null) {
++  Widget _paymentStep(RepwiseColorSet c, AdmissionState state, AdmissionCubit cubit) {
++    if (state.planId == null) {
+       return Text('No plan was selected — the member will be saved without a payment to collect.', style: TextStyle(color: c.muted));
+     }
++    if (_paymentCtrl.text != state.paymentText) _paymentCtrl.text = state.paymentText;
+     return Column(
+       crossAxisAlignment: CrossAxisAlignment.start,
+       children: [
+         Text('Collect payment', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: c.ink)),
+         Text('Optional — you can also collect this later from Billing.', style: TextStyle(color: c.muted)),
+         const SizedBox(height: 16),
+-        TextField(controller: _paymentCtrl, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Amount (₹)', hintText: inr(_planTotal / 100))),
++        TextField(controller: _paymentCtrl, keyboardType: TextInputType.number, onChanged: cubit.setPaymentText, decoration: InputDecoration(labelText: 'Amount (₹)', hintText: inr(state.planTotal / 100))),
+         const SizedBox(height: 12),
+         DropdownButtonFormField<String>(
+-          initialValue: _method,
++          initialValue: state.method,
+           decoration: const InputDecoration(labelText: 'Method'),
+           items: paymentMethods.map((m) => DropdownMenuItem(value: m, child: Text(m.toUpperCase()))).toList(),
+-          onChanged: (v) => setState(() => _method = v ?? _method),
++          onChanged: (v) => cubit.setMethod(v ?? state.method),
+         ),
+       ],
+     );
+   }
+ 
+-  Widget _bottomBar(RepwiseColorSet c) {
++  Widget _bottomBar(BuildContext context, RepwiseColorSet c, AdmissionState state, AdmissionCubit cubit) {
+     return Container(
+       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+       decoration: BoxDecoration(color: c.surface, border: Border(top: BorderSide(color: c.line))),
+@@ -282,45 +250,33 @@ class _AdmissionScreenState extends State<AdmissionScreen> {
+         top: false,
+         child: Row(
+           children: [
+-            if (_step == 1 && _planId != null) ...[
++            if (state.step == 1 && state.planId != null) ...[
+               Column(
+                 crossAxisAlignment: CrossAxisAlignment.start,
+                 children: [
+                   Text('Total', style: TextStyle(color: c.muted, fontSize: 12)),
+-                  Text(inr(_planTotal / 100), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
++                  Text(inr(state.planTotal / 100), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+                 ],
+               ),
+               const SizedBox(width: 16),
+             ],
+-            if (_error != null) Expanded(child: Text(_error!, style: TextStyle(color: c.danger))) else const Spacer(),
++            if (state.error != null) Expanded(child: Text(state.error!, style: TextStyle(color: c.danger))) else const Spacer(),
+             ElevatedButton(
+               style: ElevatedButton.styleFrom(minimumSize: const Size(0, 48)),
+-              onPressed: _saving
++              onPressed: state.saving
+                   ? null
+                   : () {
+-                      if (_step == 0) {
+-                        if (!_step1Valid) {
+-                          setState(() => _error = 'Enter a name and 10-digit phone, and confirm consent.');
+-                          return;
+-                        }
+-                        setState(() {
+-                          _error = null;
+-                          _step = 1;
+-                        });
+-                      } else if (_step == 1) {
+-                        setState(() {
+-                          _step = 2;
+-                          // Prefill with the discounted total — still a plain editable field,
+-                          // so the desk can collect a partial amount instead.
+-                          if (_paymentCtrl.text.isEmpty && _planId != null) _paymentCtrl.text = (_planTotal / 100).toStringAsFixed(_planTotal % 100 == 0 ? 0 : 2);
+-                        });
++                      if (state.step == 0) {
++                        cubit.goToPlanStep();
++                      } else if (state.step == 1) {
++                        cubit.goToPaymentStep();
+                       } else {
+-                        _finish();
++                        _finish(context);
+                       }
+                     },
+-              child: _saving
++              child: state.saving
+                   ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+-                  : Text(_step == 0 ? 'Next: plan →' : _step == 1 ? 'Next: payment →' : 'Finish admission'),
++                  : Text(state.step == 0 ? 'Next: plan →' : state.step == 1 ? 'Next: payment →' : 'Finish admission'),
+             ),
+           ],
+         ),
+diff --git a/lib/screens/staff/members/edit_member_sheet.dart b/lib/screens/staff/members/edit_member_sheet.dart
+index be429df..e9448e7 100644
+--- a/lib/screens/staff/members/edit_member_sheet.dart
++++ b/lib/screens/staff/members/edit_member_sheet.dart
+@@ -1,74 +1,86 @@
+ import 'package:flutter/material.dart';
+-import '../../../core/api_error.dart';
+-import '../../../staff_api_client.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
+ import '../../../theme.dart';
++import 'edit_member_cubit.dart';
++import 'edit_member_repository.dart';
+ 
+ /// Edit profile fields + WhatsApp opt-in (PATCH /members/:id).
+-class EditMemberSheet extends StatefulWidget {
++class EditMemberSheet extends StatelessWidget {
+   final Map<String, dynamic> member;
+-  const EditMemberSheet({super.key, required this.member});
++  final EditMemberRepository repository;
++  const EditMemberSheet({super.key, required this.member, this.repository = const EditMemberRepository()});
++
+   @override
+-  State<EditMemberSheet> createState() => _EditMemberSheetState();
++  Widget build(BuildContext context) {
++    return BlocProvider(
++      create: (_) => EditMemberCubit(repository, member['_id'].toString(), initialWhatsapp: (member['consent'] as Map?)?['whatsapp'] == true),
++      child: _EditMemberView(member: member),
++    );
++  }
+ }
+ 
+-class _EditMemberSheetState extends State<EditMemberSheet> {
++class _EditMemberView extends StatefulWidget {
++  final Map<String, dynamic> member;
++  const _EditMemberView({required this.member});
++  @override
++  State<_EditMemberView> createState() => _EditMemberViewState();
++}
++
++// Only manages TextEditingController lifecycle — never calls setState.
++class _EditMemberViewState extends State<_EditMemberView> {
+   late final _nameCtrl = TextEditingController(text: widget.member['name']?.toString() ?? '');
+   late final _phoneCtrl = TextEditingController(text: widget.member['phone']?.toString() ?? '');
+   late final _emailCtrl = TextEditingController(text: widget.member['email']?.toString() ?? '');
+   late final _addressCtrl = TextEditingController(text: widget.member['address']?.toString() ?? '');
+-  late bool _whatsapp = (widget.member['consent'] as Map?)?['whatsapp'] == true;
+-  String? _error;
+-  bool _saving = false;
+ 
+-  Future<void> _save() async {
+-    setState(() {
+-      _error = null;
+-      _saving = true;
+-    });
+-    try {
+-      await StaffApiClient.instance.patch('/members/${widget.member['_id']}', {
+-        'name': _nameCtrl.text.trim(),
+-        'phone': _phoneCtrl.text.trim(),
+-        'email': _emailCtrl.text.trim(),
+-        'address': _addressCtrl.text.trim(),
+-        'whatsappOptIn': _whatsapp,
+-      });
+-      if (mounted) Navigator.of(context).pop(true);
+-    } on ApiError catch (e) {
+-      setState(() => _error = e.message);
+-    } finally {
+-      if (mounted) setState(() => _saving = false);
+-    }
++  @override
++  void dispose() {
++    _nameCtrl.dispose();
++    _phoneCtrl.dispose();
++    _emailCtrl.dispose();
++    _addressCtrl.dispose();
++    super.dispose();
++  }
++
++  Future<void> _save(BuildContext context) async {
++    final cubit = context.read<EditMemberCubit>();
++    await cubit.save(name: _nameCtrl.text, phone: _phoneCtrl.text, email: _emailCtrl.text, address: _addressCtrl.text);
++    if (mounted && cubit.state.done) Navigator.of(context).pop(true);
+   }
+ 
+   @override
+   Widget build(BuildContext context) {
+     final c = context.colors;
+-    return Scaffold(
+-      appBar: AppBar(title: const Text('Edit member')),
+-      body: SingleChildScrollView(
+-        padding: const EdgeInsets.all(16),
+-        child: Column(
+-          crossAxisAlignment: CrossAxisAlignment.start,
+-          children: [
+-            TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Name')),
+-            const SizedBox(height: 12),
+-            TextField(controller: _phoneCtrl, decoration: const InputDecoration(labelText: 'Phone')),
+-            const SizedBox(height: 12),
+-            TextField(controller: _emailCtrl, decoration: const InputDecoration(labelText: 'Email')),
+-            const SizedBox(height: 12),
+-            TextField(controller: _addressCtrl, decoration: const InputDecoration(labelText: 'Address')),
+-            const SizedBox(height: 12),
+-            SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('WhatsApp opt-in'), value: _whatsapp, onChanged: (v) => setState(() => _whatsapp = v)),
+-            if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: TextStyle(color: c.danger))),
+-            const SizedBox(height: 16),
+-            ElevatedButton(
+-              onPressed: _saving ? null : _save,
+-              child: _saving ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Save'),
++    return BlocBuilder<EditMemberCubit, EditMemberState>(
++      builder: (context, state) {
++        final cubit = context.read<EditMemberCubit>();
++        return Scaffold(
++          appBar: AppBar(title: const Text('Edit member')),
++          body: SingleChildScrollView(
++            padding: const EdgeInsets.all(16),
++            child: Column(
++              crossAxisAlignment: CrossAxisAlignment.start,
++              children: [
++                TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Name')),
++                const SizedBox(height: 12),
++                TextField(controller: _phoneCtrl, decoration: const InputDecoration(labelText: 'Phone')),
++                const SizedBox(height: 12),
++                TextField(controller: _emailCtrl, decoration: const InputDecoration(labelText: 'Email')),
++                const SizedBox(height: 12),
++                TextField(controller: _addressCtrl, decoration: const InputDecoration(labelText: 'Address')),
++                const SizedBox(height: 12),
++                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('WhatsApp opt-in'), value: state.whatsapp, onChanged: cubit.setWhatsapp),
++                if (state.error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(state.error!, style: TextStyle(color: c.danger))),
++                const SizedBox(height: 16),
++                ElevatedButton(
++                  onPressed: state.saving ? null : () => _save(context),
++                  child: state.saving ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Save'),
++                ),
++              ],
+             ),
+-          ],
+-        ),
+-      ),
++          ),
++        );
++      },
+     );
+   }
+ }
+diff --git a/lib/screens/staff/members/member_detail_cubit.dart b/lib/screens/staff/members/member_detail_cubit.dart
+new file mode 100644
+index 0000000..ff71da4
+--- /dev/null
++++ b/lib/screens/staff/members/member_detail_cubit.dart
+@@ -0,0 +1,73 @@
++import 'package:equatable/equatable.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import '../../../core/api_error.dart';
++import '../../../core/safe_cubit.dart';
++import 'member_detail_repository.dart';
++
++class MemberDetailState extends Equatable {
++  final Map<String, dynamic>? data;
++  final String? error;
++  final String? snackbarError;
++  // True once anything has changed server-side (PIN reset, edit, archive,
++  // freeze/renew) — read by the screen's PopScope to tell the caller to reload.
++  final bool changed;
++  final String? newPin;
++
++  const MemberDetailState({this.data, this.error, this.snackbarError, this.changed = false, this.newPin});
++
++  MemberDetailState copyWith({Map<String, dynamic>? data, String? error, bool clearError = false, String? snackbarError, bool clearSnackbarError = false, bool? changed, String? newPin, bool clearNewPin = false}) {
++    return MemberDetailState(
++      data: data ?? this.data,
++      error: clearError ? null : (error ?? this.error),
++      snackbarError: clearSnackbarError ? null : (snackbarError ?? this.snackbarError),
++      changed: changed ?? this.changed,
++      newPin: clearNewPin ? null : (newPin ?? this.newPin),
++    );
++  }
++
++  @override
++  List<Object?> get props => [data, error, snackbarError, changed, newPin];
++}
++
++class MemberDetailCubit extends SafeCubit<MemberDetailState> {
++  final MemberDetailRepository _repo;
++  final String memberId;
++  MemberDetailCubit(this._repo, this.memberId) : super(const MemberDetailState());
++
++  Future<void> load() async {
++    try {
++      final data = await _repo.fetchOne(memberId);
++      emit(state.copyWith(data: data, clearError: true));
++    } on ApiError catch (e) {
++      if (state.data == null) {
++        emit(state.copyWith(error: e.message));
++      } else {
++        emit(state.copyWith(snackbarError: e.message));
++      }
++    }
++  }
++
++  Future<void> resetPin() async {
++    try {
++      final pin = await _repo.resetPin(memberId);
++      emit(state.copyWith(changed: true, newPin: pin));
++    } on ApiError catch (e) {
++      emit(state.copyWith(snackbarError: e.message));
++    }
++  }
++
++  Future<bool> archive(String reason) async {
++    try {
++      await _repo.archive(memberId, reason);
++      emit(state.copyWith(changed: true));
++      return true;
++    } on ApiError catch (e) {
++      emit(state.copyWith(snackbarError: e.message));
++      return false;
++    }
++  }
++
++  void markChanged() => emit(state.copyWith(changed: true));
++  void clearSnackbarError() => emit(state.copyWith(clearSnackbarError: true));
++  void clearNewPin() => emit(state.copyWith(clearNewPin: true));
++}
+diff --git a/lib/screens/staff/members/member_detail_repository.dart b/lib/screens/staff/members/member_detail_repository.dart
+new file mode 100644
+index 0000000..28957a5
+--- /dev/null
++++ b/lib/screens/staff/members/member_detail_repository.dart
+@@ -0,0 +1,17 @@
++import '../../../staff_api_client.dart';
++
++/// A single member's profile, memberships and invoices. apps/api/src/routes/members.ts.
++class MemberDetailRepository {
++  const MemberDetailRepository();
++
++  Future<Map<String, dynamic>> fetchOne(String memberId) => StaffApiClient.instance.get<Map<String, dynamic>>('/members/$memberId');
++
++  Future<String> resetPin(String memberId) async {
++    final r = await StaffApiClient.instance.post<Map<String, dynamic>>('/members/$memberId/pin');
++    return r['pin']?.toString() ?? '';
++  }
++
++  Future<void> archive(String memberId, String reason) {
++    return StaffApiClient.instance.post('/members/$memberId/archive', {'archived': true, 'reason': reason});
++  }
++}
+diff --git a/lib/screens/staff/members/membership_actions.dart b/lib/screens/staff/members/membership_actions.dart
+index 2dd5585..0279728 100644
+--- a/lib/screens/staff/members/membership_actions.dart
++++ b/lib/screens/staff/members/membership_actions.dart
+@@ -1,12 +1,14 @@
+ import 'package:flutter/material.dart';
+ import '../../../core/api_error.dart';
+-import '../../../staff_api_client.dart';
++import 'membership_actions_repository.dart';
+ 
+ const paymentMethodsShort = ['cash', 'upi', 'card', 'bank'];
+ 
+ /// Freeze / unfreeze / cancel a membership (memberships.ts, mounted at /memberships).
+-/// Returns true if something changed.
+-Future<bool> showMembershipActionDialog(BuildContext context, {required String membershipId, required String status}) async {
++/// Returns true if something changed. A stateless dialog sequence (no setState
++/// of its own, bar one dropdown's local StatefulBuilder) — not a screen, so no
++/// Cubit; the network calls go through MembershipActionsRepository for consistency.
++Future<bool> showMembershipActionDialog(BuildContext context, {required String membershipId, required String status, MembershipActionsRepository repository = const MembershipActionsRepository()}) async {
+   final action = await showDialog<String>(
+     context: context,
+     builder: (context) => SimpleDialog(
+@@ -22,7 +24,7 @@ Future<bool> showMembershipActionDialog(BuildContext context, {required String m
+ 
+   if (action == 'unfreeze') {
+     try {
+-      await StaffApiClient.instance.post('/memberships/$membershipId/unfreeze');
++      await repository.unfreeze(membershipId);
+       return true;
+     } on ApiError catch (e) {
+       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+@@ -56,7 +58,7 @@ Future<bool> showMembershipActionDialog(BuildContext context, {required String m
+     );
+     if (confirmed != true) return false;
+     try {
+-      await StaffApiClient.instance.post('/memberships/$membershipId/freeze', {'from': fromCtrl.text.trim(), 'to': toCtrl.text.trim(), 'reason': reasonCtrl.text.trim()});
++      await repository.freeze(membershipId, from: fromCtrl.text.trim(), to: toCtrl.text.trim(), reason: reasonCtrl.text.trim());
+       return true;
+     } on ApiError catch (e) {
+       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+@@ -97,10 +99,9 @@ Future<bool> showMembershipActionDialog(BuildContext context, {required String m
+   );
+   if (confirmed != true || reasonCtrl.text.trim().length < 3) return false;
+   try {
+-    final body = <String, dynamic>{'reason': reasonCtrl.text.trim()};
+     final refundAmount = double.tryParse(refundCtrl.text) ?? 0;
+-    if (refundAmount > 0) body['refund'] = {'amount': (refundAmount * 100).round(), 'method': method};
+-    await StaffApiClient.instance.post('/memberships/$membershipId/cancel', body);
++    final refund = refundAmount > 0 ? {'amount': (refundAmount * 100).round(), 'method': method} : null;
++    await repository.cancel(membershipId, reason: reasonCtrl.text.trim(), refund: refund);
+     return true;
+   } on ApiError catch (e) {
+     if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+diff --git a/lib/screens/staff/members/renew_plan_screen.dart b/lib/screens/staff/members/renew_plan_screen.dart
+index 1479c7d..b390572 100644
+--- a/lib/screens/staff/members/renew_plan_screen.dart
++++ b/lib/screens/staff/members/renew_plan_screen.dart
+@@ -1,103 +1,92 @@
+ import 'package:flutter/material.dart';
+-import '../../../core/api_error.dart';
+-import '../../../staff_api_client.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
+ import '../../../theme.dart';
+ import 'membership_actions.dart' show paymentMethodsShort;
++import 'renew_plan_cubit.dart';
++import 'renew_plan_repository.dart';
+ 
+ /// Sell/renew a plan against an existing member (POST /members/:id/memberships).
+-class RenewPlanScreen extends StatefulWidget {
++class RenewPlanScreen extends StatelessWidget {
+   final String memberId;
+-  const RenewPlanScreen({super.key, required this.memberId});
++  final RenewPlanRepository repository;
++  const RenewPlanScreen({super.key, required this.memberId, this.repository = const RenewPlanRepository()});
++
+   @override
+-  State<RenewPlanScreen> createState() => _RenewPlanScreenState();
++  Widget build(BuildContext context) {
++    return BlocProvider(
++      create: (_) => RenewPlanCubit(repository, memberId)..loadPlans(),
++      child: const _RenewPlanView(),
++    );
++  }
+ }
+ 
+-class _RenewPlanScreenState extends State<RenewPlanScreen> {
+-  List<dynamic> _plans = [];
+-  String? _planId;
++class _RenewPlanView extends StatefulWidget {
++  const _RenewPlanView();
++  @override
++  State<_RenewPlanView> createState() => _RenewPlanViewState();
++}
++
++// Only manages TextEditingController lifecycle — never calls setState.
++class _RenewPlanViewState extends State<_RenewPlanView> {
+   final _discountCtrl = TextEditingController(text: '0');
+   final _paymentCtrl = TextEditingController();
+-  String _method = 'cash';
+-  String? _error;
+-  bool _loadingPlans = true;
+-  bool _saving = false;
+ 
+   @override
+-  void initState() {
+-    super.initState();
+-    _loadPlans();
+-  }
+-
+-  Future<void> _loadPlans() async {
+-    try {
+-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/plans');
+-      if (mounted) setState(() => _plans = ((r['items'] as List?) ?? []).where((p) => (p as Map)['active'] != false).toList());
+-    } on ApiError catch (_) {
+-    } finally {
+-      if (mounted) setState(() => _loadingPlans = false);
+-    }
++  void dispose() {
++    _discountCtrl.dispose();
++    _paymentCtrl.dispose();
++    super.dispose();
+   }
+ 
+-  Future<void> _save() async {
+-    if (_planId == null) {
+-      setState(() => _error = 'Choose a plan');
+-      return;
+-    }
+-    setState(() {
+-      _error = null;
+-      _saving = true;
+-    });
+-    try {
+-      final body = <String, dynamic>{'planId': _planId, 'discount': ((double.tryParse(_discountCtrl.text) ?? 0) * 100).round()};
+-      final payAmount = double.tryParse(_paymentCtrl.text) ?? 0;
+-      if (payAmount > 0) body['payment'] = {'amount': (payAmount * 100).round(), 'method': _method};
+-      await StaffApiClient.instance.post('/members/${widget.memberId}/memberships', body);
+-      if (mounted) Navigator.of(context).pop(true);
+-    } on ApiError catch (e) {
+-      setState(() => _error = e.message);
+-    } finally {
+-      if (mounted) setState(() => _saving = false);
+-    }
++  Future<void> _save(BuildContext context) async {
++    final cubit = context.read<RenewPlanCubit>();
++    await cubit.save(discountText: _discountCtrl.text, paymentText: _paymentCtrl.text);
++    if (mounted && cubit.state.done) Navigator.of(context).pop(true);
+   }
+ 
+   @override
+   Widget build(BuildContext context) {
+     final c = context.colors;
+-    return Scaffold(
+-      appBar: AppBar(title: const Text('Sell / renew plan')),
+-      body: _loadingPlans
+-          ? const Center(child: CircularProgressIndicator())
+-          : SingleChildScrollView(
+-              padding: const EdgeInsets.all(16),
+-              child: Column(
+-                crossAxisAlignment: CrossAxisAlignment.start,
+-                children: [
+-                  DropdownButtonFormField<String>(
+-                    initialValue: _planId,
+-                    decoration: const InputDecoration(labelText: 'Plan'),
+-                    items: _plans.map((p) => DropdownMenuItem(value: (p as Map)['_id'].toString(), child: Text(p['name'].toString()))).toList(),
+-                    onChanged: (v) => setState(() => _planId = v),
+-                  ),
+-                  const SizedBox(height: 12),
+-                  TextField(controller: _discountCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Discount (₹)')),
+-                  const SizedBox(height: 12),
+-                  TextField(controller: _paymentCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Payment collected now (₹, optional)')),
+-                  const SizedBox(height: 12),
+-                  DropdownButtonFormField<String>(
+-                    initialValue: _method,
+-                    decoration: const InputDecoration(labelText: 'Method'),
+-                    items: paymentMethodsShort.map((m) => DropdownMenuItem(value: m, child: Text(m.toUpperCase()))).toList(),
+-                    onChanged: (v) => setState(() => _method = v ?? _method),
+-                  ),
+-                  if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: TextStyle(color: c.danger))),
+-                  const SizedBox(height: 16),
+-                  ElevatedButton(
+-                    onPressed: _saving ? null : _save,
+-                    child: _saving ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Confirm'),
++    return BlocBuilder<RenewPlanCubit, RenewPlanState>(
++      builder: (context, state) {
++        final cubit = context.read<RenewPlanCubit>();
++        return Scaffold(
++          appBar: AppBar(title: const Text('Sell / renew plan')),
++          body: state.loadingPlans
++              ? const Center(child: CircularProgressIndicator())
++              : SingleChildScrollView(
++                  padding: const EdgeInsets.all(16),
++                  child: Column(
++                    crossAxisAlignment: CrossAxisAlignment.start,
++                    children: [
++                      DropdownButtonFormField<String>(
++                        initialValue: state.planId,
++                        decoration: const InputDecoration(labelText: 'Plan'),
++                        items: state.plans.map((p) => DropdownMenuItem(value: (p as Map)['_id'].toString(), child: Text(p['name'].toString()))).toList(),
++                        onChanged: cubit.setPlanId,
++                      ),
++                      const SizedBox(height: 12),
++                      TextField(controller: _discountCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Discount (₹)')),
++                      const SizedBox(height: 12),
++                      TextField(controller: _paymentCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Payment collected now (₹, optional)')),
++                      const SizedBox(height: 12),
++                      DropdownButtonFormField<String>(
++                        initialValue: state.method,
++                        decoration: const InputDecoration(labelText: 'Method'),
++                        items: paymentMethodsShort.map((m) => DropdownMenuItem(value: m, child: Text(m.toUpperCase()))).toList(),
++                        onChanged: (v) => cubit.setMethod(v ?? state.method),
++                      ),
++                      if (state.error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(state.error!, style: TextStyle(color: c.danger))),
++                      const SizedBox(height: 16),
++                      ElevatedButton(
++                        onPressed: state.saving ? null : () => _save(context),
++                        child: state.saving ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Confirm'),
++                      ),
++                    ],
+                   ),
+-                ],
+-              ),
+-            ),
++                ),
++        );
++      },
+     );
+   }
+ }
+diff --git a/lib/screens/staff/members_cubit.dart b/lib/screens/staff/members_cubit.dart
+new file mode 100644
+index 0000000..204ec7c
+--- /dev/null
++++ b/lib/screens/staff/members_cubit.dart
+@@ -0,0 +1,195 @@
++import 'package:equatable/equatable.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import '../../core/api_error.dart';
++import '../../core/safe_cubit.dart';
++import 'members_repository.dart';
++import 'staff_session.dart';
++
++class MembersState extends Equatable {
++  final List<dynamic> items;
++  final Map<String, dynamic> counts;
++  final int total;
++  final String q;
++  final String status;
++  final String sort;
++  final String? joinFrom;
++  final String? joinTo;
++  final bool loading;
++  final bool loadingMore;
++  final bool firstLoad;
++  final String? error;
++  final String? snackbarError;
++  final bool selecting;
++  final Set<String> selected;
++  final String? toast;
++
++  const MembersState({
++    this.items = const [],
++    this.counts = const {},
++    this.total = 0,
++    this.q = '',
++    this.status = 'all',
++    this.sort = 'recent',
++    this.joinFrom,
++    this.joinTo,
++    this.loading = true,
++    this.loadingMore = false,
++    this.firstLoad = true,
++    this.error,
++    this.snackbarError,
++    this.selecting = false,
++    this.selected = const {},
++    this.toast,
++  });
++
++  bool get hasMore => items.length < total;
++
++  MembersState copyWith({
++    List<dynamic>? items,
++    Map<String, dynamic>? counts,
++    int? total,
++    String? q,
++    String? status,
++    String? sort,
++    String? joinFrom,
++    bool clearJoinFrom = false,
++    String? joinTo,
++    bool clearJoinTo = false,
++    bool? loading,
++    bool? loadingMore,
++    bool? firstLoad,
++    String? error,
++    bool clearError = false,
++    String? snackbarError,
++    bool clearSnackbarError = false,
++    bool? selecting,
++    Set<String>? selected,
++    String? toast,
++    bool clearToast = false,
++  }) {
++    return MembersState(
++      items: items ?? this.items,
++      counts: counts ?? this.counts,
++      total: total ?? this.total,
++      q: q ?? this.q,
++      status: status ?? this.status,
++      sort: sort ?? this.sort,
++      joinFrom: clearJoinFrom ? null : (joinFrom ?? this.joinFrom),
++      joinTo: clearJoinTo ? null : (joinTo ?? this.joinTo),
++      loading: loading ?? this.loading,
++      loadingMore: loadingMore ?? this.loadingMore,
++      firstLoad: firstLoad ?? this.firstLoad,
++      error: clearError ? null : (error ?? this.error),
++      snackbarError: clearSnackbarError ? null : (snackbarError ?? this.snackbarError),
++      selecting: selecting ?? this.selecting,
++      selected: selected ?? this.selected,
++      toast: clearToast ? null : (toast ?? this.toast),
++    );
++  }
++
++  @override
++  List<Object?> get props => [items, counts, total, q, status, sort, joinFrom, joinTo, loading, loadingMore, firstLoad, error, snackbarError, selecting, selected, toast];
++}
++
++class MembersCubit extends SafeCubit<MembersState> {
++  final MembersRepository _repo;
++  MembersCubit(this._repo) : super(const MembersState()) {
++    StaffSession.instance.selectedBranchId.addListener(load);
++  }
++
++  Future<void> load() async {
++    emit(state.copyWith(loading: true, clearError: true));
++    try {
++      final r = await _repo.fetchList(q: state.q, status: state.status, sort: state.sort, from: state.joinFrom, to: state.joinTo, page: 1);
++      emit(state.copyWith(
++        items: (r['items'] as List?) ?? [],
++        counts: (r['counts'] as Map?)?.cast<String, dynamic>() ?? {},
++        total: (r['total'] as num?)?.toInt() ?? 0,
++        loading: false,
++        firstLoad: false,
++      ));
++    } on ApiError catch (e) {
++      if (state.firstLoad) {
++        emit(state.copyWith(error: e.message, loading: false, firstLoad: false));
++      } else {
++        emit(state.copyWith(snackbarError: e.message, loading: false, firstLoad: false));
++      }
++    }
++  }
++
++  Future<void> loadMore() async {
++    if (state.loadingMore || state.loading || !state.hasMore) return;
++    emit(state.copyWith(loadingMore: true));
++    try {
++      final nextPage = (state.items.length ~/ membersPageSize) + 1;
++      final r = await _repo.fetchList(q: state.q, status: state.status, sort: state.sort, from: state.joinFrom, to: state.joinTo, page: nextPage);
++      emit(state.copyWith(items: [...state.items, ...((r['items'] as List?) ?? [])], loadingMore: false));
++    } on ApiError catch (_) {
++      emit(state.copyWith(loadingMore: false));
++    }
++  }
++
++  void setSearch(String q) {
++    if (q == state.q) return;
++    emit(state.copyWith(q: q));
++    load();
++  }
++
++  void setStatus(String status) {
++    if (status == state.status) return;
++    emit(state.copyWith(status: status));
++    load();
++  }
++
++  void setSort(String sort) {
++    if (sort == state.sort) return;
++    emit(state.copyWith(sort: sort));
++    load();
++  }
++
++  void setJoinRange(String? from, String? to) {
++    emit(state.copyWith(joinFrom: from, clearJoinFrom: from == null, joinTo: to, clearJoinTo: to == null));
++    load();
++  }
++
++  void toggleSelecting() => emit(state.copyWith(selecting: !state.selecting, selected: {}));
++
++  void toggleSelected(String id) {
++    final next = {...state.selected};
++    next.contains(id) ? next.remove(id) : next.add(id);
++    emit(state.copyWith(selected: next));
++  }
++
++  Future<bool> bulkArchive(bool archived, String reason) async {
++    try {
++      await _repo.archiveBulk(state.selected.toList(), archived, reason);
++      emit(state.copyWith(selecting: false, selected: {}));
++      await load();
++      return true;
++    } on ApiError catch (e) {
++      emit(state.copyWith(snackbarError: e.message));
++      return false;
++    }
++  }
++
++  Future<bool> bulkDelete(String reason) async {
++    try {
++      final deleted = await _repo.deleteBulk(state.selected.toList(), reason);
++      emit(state.copyWith(selecting: false, selected: {}, toast: 'Deleted $deleted member(s).'));
++      await load();
++      return true;
++    } on ApiError catch (e) {
++      emit(state.copyWith(snackbarError: e.message));
++      return false;
++    }
++  }
++
++  void clearSnackbarError() => emit(state.copyWith(clearSnackbarError: true));
++  void clearToast() => emit(state.copyWith(clearToast: true));
++
++  @override
++  Future<void> close() {
++    StaffSession.instance.selectedBranchId.removeListener(load);
++    return super.close();
++  }
++}
+diff --git a/lib/screens/staff/members_repository.dart b/lib/screens/staff/members_repository.dart
+new file mode 100644
+index 0000000..b4c5d99
+--- /dev/null
++++ b/lib/screens/staff/members_repository.dart
+@@ -0,0 +1,31 @@
++import '../../staff_api_client.dart';
++
++const membersPageSize = 20;
++
++/// Members list — apps/api/src/routes/members.ts.
++class MembersRepository {
++  const MembersRepository();
++
++  Future<Map<String, dynamic>> fetchList({
++    required String q,
++    required String status,
++    required String sort,
++    String? from,
++    String? to,
++    required int page,
++  }) {
++    return StaffApiClient.instance.get<Map<String, dynamic>>(
++      '/members',
++      query: {'q': q, 'status': status, 'sort': sort, if (from != null) 'from': from, if (to != null) 'to': to, 'page': page, 'limit': membersPageSize},
++    );
++  }
++
++  Future<void> archiveBulk(List<String> ids, bool archived, String reason) {
++    return StaffApiClient.instance.post('/members/archive-bulk', {'ids': ids, 'archived': archived, 'reason': reason});
++  }
++
++  Future<int> deleteBulk(List<String> ids, String reason) async {
++    final r = await StaffApiClient.instance.post<Map<String, dynamic>>('/members/delete-bulk', {'ids': ids, 'reason': reason});
++    return (r['deleted'] as num?)?.toInt() ?? 0;
++  }
++}
+diff --git a/lib/screens/staff/plans/plan_form_sheet.dart b/lib/screens/staff/plans/plan_form_sheet.dart
+index fc8dbe6..f6accca 100644
+--- a/lib/screens/staff/plans/plan_form_sheet.dart
++++ b/lib/screens/staff/plans/plan_form_sheet.dart
+@@ -1,18 +1,40 @@
+ import 'package:flutter/material.dart';
+-import '../../../core/api_error.dart';
+-import '../../../staff_api_client.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
+ import '../../../theme.dart';
++import 'plan_form_cubit.dart';
++import 'plan_form_repository.dart';
+ import 'plans_screen.dart' show planColorSwatches;
+ 
+ /// Add/edit a membership or PT plan (POST/PATCH /plans).
+-class PlanFormSheet extends StatefulWidget {
++class PlanFormSheet extends StatelessWidget {
+   final Map<String, dynamic>? plan;
+-  const PlanFormSheet({super.key, this.plan});
++  final PlanFormRepository repository;
++  const PlanFormSheet({super.key, this.plan, this.repository = const PlanFormRepository()});
++
++  @override
++  Widget build(BuildContext context) {
++    return BlocProvider(
++      create: (_) => PlanFormCubit(
++        repository,
++        planId: plan?['_id']?.toString(),
++        kind: plan?['kind']?.toString() ?? 'membership',
++        color: plan?['color']?.toString() ?? 'blue',
++        active: plan?['active'] != false,
++      ),
++      child: _PlanFormView(plan: plan),
++    );
++  }
++}
++
++class _PlanFormView extends StatefulWidget {
++  final Map<String, dynamic>? plan;
++  const _PlanFormView({required this.plan});
+   @override
+-  State<PlanFormSheet> createState() => _PlanFormSheetState();
++  State<_PlanFormView> createState() => _PlanFormViewState();
+ }
+ 
+-class _PlanFormSheetState extends State<PlanFormSheet> {
++// Only manages TextEditingController lifecycle — never calls setState.
++class _PlanFormViewState extends State<_PlanFormView> {
+   late final _nameCtrl = TextEditingController(text: widget.plan?['name']?.toString() ?? '');
+   late final _priceCtrl = TextEditingController(text: widget.plan != null ? (((widget.plan!['price'] ?? 0) as num) / 100).toString() : '');
+   late final _joiningFeeCtrl = TextEditingController(text: widget.plan != null ? (((widget.plan!['joiningFee'] ?? 0) as num) / 100).toString() : '0');
+@@ -20,116 +42,111 @@ class _PlanFormSheetState extends State<PlanFormSheet> {
+   late final _daysCtrl = TextEditingController(text: (widget.plan?['days'] ?? 0).toString());
+   late final _sessionsCtrl = TextEditingController(text: (widget.plan?['sessions'] ?? 0).toString());
+   late final _maxFreezeCtrl = TextEditingController(text: (widget.plan?['maxFreezeDays'] ?? 0).toString());
+-  late String _kind = widget.plan?['kind']?.toString() ?? 'membership';
+-  late String _color = widget.plan?['color']?.toString() ?? 'blue';
+-  late bool _active = widget.plan?['active'] != false;
+-  String? _error;
+-  bool _saving = false;
+ 
+   bool get _isEdit => widget.plan != null;
+ 
+-  Future<void> _save() async {
+-    setState(() {
+-      _error = null;
+-      _saving = true;
+-    });
+-    final body = {
+-      'name': _nameCtrl.text.trim(),
+-      'kind': _kind,
+-      'months': _kind == 'pt' ? 0 : int.tryParse(_monthsCtrl.text) ?? 0,
+-      'days': _kind == 'pt' ? 0 : int.tryParse(_daysCtrl.text) ?? 0,
+-      'sessions': _kind == 'pt' ? int.tryParse(_sessionsCtrl.text) ?? 0 : 0,
+-      'price': ((double.tryParse(_priceCtrl.text) ?? 0) * 100).round(),
+-      'joiningFee': ((double.tryParse(_joiningFeeCtrl.text) ?? 0) * 100).round(),
+-      'maxFreezeDays': int.tryParse(_maxFreezeCtrl.text) ?? 0,
+-      'color': _color,
+-      'active': _active,
+-    };
+-    try {
+-      if (_isEdit) {
+-        await StaffApiClient.instance.patch('/plans/${widget.plan!['_id']}', body);
+-      } else {
+-        await StaffApiClient.instance.post('/plans', body);
+-      }
+-      if (mounted) Navigator.of(context).pop(true);
+-    } on ApiError catch (e) {
+-      setState(() => _error = e.message);
+-    } finally {
+-      if (mounted) setState(() => _saving = false);
+-    }
++  @override
++  void dispose() {
++    _nameCtrl.dispose();
++    _priceCtrl.dispose();
++    _joiningFeeCtrl.dispose();
++    _monthsCtrl.dispose();
++    _daysCtrl.dispose();
++    _sessionsCtrl.dispose();
++    _maxFreezeCtrl.dispose();
++    super.dispose();
++  }
++
++  Future<void> _save(BuildContext context) async {
++    final cubit = context.read<PlanFormCubit>();
++    await cubit.save(
++      name: _nameCtrl.text,
++      priceText: _priceCtrl.text,
++      joiningFeeText: _joiningFeeCtrl.text,
++      monthsText: _monthsCtrl.text,
++      daysText: _daysCtrl.text,
++      sessionsText: _sessionsCtrl.text,
++      maxFreezeText: _maxFreezeCtrl.text,
++    );
++    if (mounted && cubit.state.done) Navigator.of(context).pop(true);
+   }
+ 
+   @override
+   Widget build(BuildContext context) {
+     final c = context.colors;
+-    return Scaffold(
+-      appBar: AppBar(title: Text(_isEdit ? 'Edit plan' : 'New plan')),
+-      body: SingleChildScrollView(
+-        padding: const EdgeInsets.all(16),
+-        child: Column(
+-          crossAxisAlignment: CrossAxisAlignment.start,
+-          children: [
+-            SegmentedButton<String>(
+-              segments: const [ButtonSegment(value: 'membership', label: Text('Membership')), ButtonSegment(value: 'pt', label: Text('Personal training'))],
+-              selected: {_kind},
+-              onSelectionChanged: (s) => setState(() => _kind = s.first),
++    return BlocBuilder<PlanFormCubit, PlanFormState>(
++      builder: (context, state) {
++        final cubit = context.read<PlanFormCubit>();
++        return Scaffold(
++          appBar: AppBar(title: Text(_isEdit ? 'Edit plan' : 'New plan')),
++          body: SingleChildScrollView(
++            padding: const EdgeInsets.all(16),
++            child: Column(
++              crossAxisAlignment: CrossAxisAlignment.start,
++              children: [
++                SegmentedButton<String>(
++                  segments: const [ButtonSegment(value: 'membership', label: Text('Membership')), ButtonSegment(value: 'pt', label: Text('Personal training'))],
++                  selected: {state.kind},
++                  onSelectionChanged: (s) => cubit.setKind(s.first),
++                ),
++                const SizedBox(height: 16),
++                TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Plan name')),
++                const SizedBox(height: 12),
++                Row(children: [
++                  Expanded(child: TextField(controller: _priceCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Price (₹)'))),
++                  const SizedBox(width: 12),
++                  Expanded(child: TextField(controller: _joiningFeeCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Joining fee (₹)'))),
++                ]),
++                const SizedBox(height: 12),
++                if (state.kind == 'pt')
++                  TextField(controller: _sessionsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Sessions'))
++                else
++                  Row(children: [
++                    Expanded(child: TextField(controller: _monthsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Months'))),
++                    const SizedBox(width: 12),
++                    Expanded(child: TextField(controller: _daysCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Days (if not months)'))),
++                  ]),
++                const SizedBox(height: 12),
++                TextField(controller: _maxFreezeCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Max freeze days')),
++                const SizedBox(height: 16),
++                Text('Color', style: TextStyle(color: c.muted, fontSize: 13)),
++                const SizedBox(height: 8),
++                Wrap(
++                  spacing: 10,
++                  children: planColorSwatches.entries.map((e) {
++                    final selected = state.color == e.key;
++                    return GestureDetector(
++                      onTap: () => cubit.setColor(e.key),
++                      child: Container(
++                        width: 36,
++                        height: 36,
++                        decoration: BoxDecoration(
++                          color: e.value,
++                          shape: BoxShape.circle,
++                          border: Border.all(color: selected ? c.accent : c.line, width: selected ? 3 : 1),
++                        ),
++                      ),
++                    );
++                  }).toList(),
++                ),
++                const SizedBox(height: 16),
++                SwitchListTile(
++                  contentPadding: EdgeInsets.zero,
++                  title: const Text('On sale'),
++                  value: state.active,
++                  onChanged: cubit.setActive,
++                ),
++                if (state.error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(state.error!, style: TextStyle(color: c.danger))),
++                const SizedBox(height: 16),
++                ElevatedButton(
++                  onPressed: state.saving ? null : () => _save(context),
++                  child: state.saving ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Save'),
++                ),
++              ],
+             ),
+-            const SizedBox(height: 16),
+-            TextField(controller: _nameCtrl, decoration: const InputDecoration(labelText: 'Plan name')),
+-            const SizedBox(height: 12),
+-            Row(children: [
+-              Expanded(child: TextField(controller: _priceCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Price (₹)'))),
+-              const SizedBox(width: 12),
+-              Expanded(child: TextField(controller: _joiningFeeCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Joining fee (₹)'))),
+-            ]),
+-            const SizedBox(height: 12),
+-            if (_kind == 'pt')
+-              TextField(controller: _sessionsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Sessions'))
+-            else
+-              Row(children: [
+-                Expanded(child: TextField(controller: _monthsCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Months'))),
+-                const SizedBox(width: 12),
+-                Expanded(child: TextField(controller: _daysCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Days (if not months)'))),
+-              ]),
+-            const SizedBox(height: 12),
+-            TextField(controller: _maxFreezeCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Max freeze days')),
+-            const SizedBox(height: 16),
+-            Text('Color', style: TextStyle(color: c.muted, fontSize: 13)),
+-            const SizedBox(height: 8),
+-            Wrap(
+-              spacing: 10,
+-              children: planColorSwatches.entries.map((e) {
+-                final selected = _color == e.key;
+-                return GestureDetector(
+-                  onTap: () => setState(() => _color = e.key),
+-                  child: Container(
+-                    width: 36,
+-                    height: 36,
+-                    decoration: BoxDecoration(
+-                      color: e.value,
+-                      shape: BoxShape.circle,
+-                      border: Border.all(color: selected ? c.accent : c.line, width: selected ? 3 : 1),
+-                    ),
+-                  ),
+-                );
+-              }).toList(),
+-            ),
+-            const SizedBox(height: 16),
+-            SwitchListTile(
+-              contentPadding: EdgeInsets.zero,
+-              title: const Text('On sale'),
+-              value: _active,
+-              onChanged: (v) => setState(() => _active = v),
+-            ),
+-            if (_error != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: TextStyle(color: c.danger))),
+-            const SizedBox(height: 16),
+-            ElevatedButton(
+-              onPressed: _saving ? null : _save,
+-              child: _saving ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Text('Save'),
+-            ),
+-          ],
+-        ),
+-      ),
++          ),
++        );
++      },
+     );
+   }
+ }
+diff --git a/lib/screens/staff/plans/plans_cubit.dart b/lib/screens/staff/plans/plans_cubit.dart
+new file mode 100644
+index 0000000..7d387c1
+--- /dev/null
++++ b/lib/screens/staff/plans/plans_cubit.dart
+@@ -0,0 +1,64 @@
++import 'package:equatable/equatable.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import '../../../core/api_error.dart';
++import '../../../core/safe_cubit.dart';
++import 'plans_repository.dart';
++
++class PlansState extends Equatable {
++  final List<dynamic> items;
++  final int tab;
++  final bool loading;
++  final bool firstLoad;
++  final String? error;
++  final String? snackbarError;
++
++  const PlansState({this.items = const [], this.tab = 0, this.loading = true, this.firstLoad = true, this.error, this.snackbarError});
++
++  PlansState copyWith({List<dynamic>? items, int? tab, bool? loading, bool? firstLoad, String? error, bool clearError = false, String? snackbarError, bool clearSnackbarError = false}) {
++    return PlansState(
++      items: items ?? this.items,
++      tab: tab ?? this.tab,
++      loading: loading ?? this.loading,
++      firstLoad: firstLoad ?? this.firstLoad,
++      error: clearError ? null : (error ?? this.error),
++      snackbarError: clearSnackbarError ? null : (snackbarError ?? this.snackbarError),
++    );
++  }
++
++  @override
++  List<Object?> get props => [items, tab, loading, firstLoad, error, snackbarError];
++}
++
++class PlansCubit extends SafeCubit<PlansState> {
++  final PlansRepository _repo;
++  PlansCubit(this._repo) : super(const PlansState());
++
++  Future<void> load() async {
++    emit(state.copyWith(loading: true, clearError: true));
++    try {
++      final items = await _repo.fetchList();
++      emit(state.copyWith(items: items, loading: false, firstLoad: false));
++    } on ApiError catch (e) {
++      if (state.firstLoad) {
++        emit(state.copyWith(error: e.message, loading: false, firstLoad: false));
++      } else {
++        emit(state.copyWith(snackbarError: e.message, loading: false, firstLoad: false));
++      }
++    }
++  }
++
++  void setTab(int tab) => emit(state.copyWith(tab: tab));
++
++  Future<bool> delete(String id) async {
++    try {
++      await _repo.delete(id);
++      await load();
++      return true;
++    } on ApiError catch (e) {
++      emit(state.copyWith(snackbarError: e.message));
++      return false;
++    }
++  }
++
++  void clearSnackbarError() => emit(state.copyWith(clearSnackbarError: true));
++}
+diff --git a/lib/screens/staff/plans/plans_repository.dart b/lib/screens/staff/plans/plans_repository.dart
+new file mode 100644
+index 0000000..12ac8fa
+--- /dev/null
++++ b/lib/screens/staff/plans/plans_repository.dart
+@@ -0,0 +1,13 @@
++import '../../../staff_api_client.dart';
++
++/// Membership/PT plans — admin.ts /plans.
++class PlansRepository {
++  const PlansRepository();
++
++  Future<List<dynamic>> fetchList() async {
++    final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/plans');
++    return (r['items'] as List?) ?? [];
++  }
++
++  Future<void> delete(String id) => StaffApiClient.instance.delete('/plans/$id');
++}
+diff --git a/lib/screens/staff/plans/plans_screen.dart b/lib/screens/staff/plans/plans_screen.dart
+index 07b3252..55ee490 100644
+--- a/lib/screens/staff/plans/plans_screen.dart
++++ b/lib/screens/staff/plans/plans_screen.dart
+@@ -1,10 +1,11 @@
+ import 'package:flutter/material.dart';
+-import '../../../core/api_error.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
+ import '../../../format.dart';
+-import '../../../staff_api_client.dart';
+ import '../../../theme.dart';
+ import '../../../widgets/common.dart';
+ import 'plan_form_sheet.dart';
++import 'plans_cubit.dart';
++import 'plans_repository.dart';
+ 
+ /// Plate colors for a membership plan (apps/api PLAN_COLORS) — a visual tag,
+ /// distinct from the semantic status colors in theme.dart.
+@@ -20,50 +21,28 @@ const planColorSwatches = {
+ /// Plans — mirrors the mockup: PillTabs (Membership/Personal training), a full
+ /// left color-stripe per card, big bold price, chip row (duration/joining
+ /// fee/freeze days) and an on-sale/off pill footer. admin.ts /plans.
+-class PlansScreen extends StatefulWidget {
++/// Bloc/Cubit-converted.
++class PlansScreen extends StatelessWidget {
+   const PlansScreen({super.key});
+-  @override
+-  State<PlansScreen> createState() => _PlansScreenState();
+-}
+-
+-class _PlansScreenState extends State<PlansScreen> {
+-  List<dynamic> _items = [];
+-  String? _error;
+-  bool _loading = true;
+-  int _tab = 0;
+ 
+   @override
+-  void initState() {
+-    super.initState();
+-    _load();
++  Widget build(BuildContext context) {
++    return BlocProvider(
++      create: (_) => PlansCubit(const PlansRepository())..load(),
++      child: const _PlansView(),
++    );
+   }
++}
+ 
+-  Future<void> _load() async {
+-    setState(() {
+-      _loading = true;
+-      _error = null;
+-    });
+-    try {
+-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/plans');
+-      setState(() => _items = (r['items'] as List?) ?? []);
+-    } on ApiError catch (e) {
+-      if (!mounted) return;
+-      if (_items.isEmpty) {
+-        setState(() => _error = e.message);
+-      } else {
+-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+-      }
+-    } finally {
+-      if (mounted) setState(() => _loading = false);
+-    }
+-  }
++class _PlansView extends StatelessWidget {
++  const _PlansView();
+ 
+-  Future<void> _openForm([Map<String, dynamic>? plan]) async {
++  Future<void> _openForm(BuildContext context, PlansCubit cubit, [Map<String, dynamic>? plan]) async {
+     final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => PlanFormSheet(plan: plan)));
+-    if (changed == true) _load();
++    if (changed == true) cubit.load();
+   }
+ 
+-  Future<void> _delete(Map<String, dynamic> plan) async {
++  Future<void> _delete(BuildContext context, PlansCubit cubit, Map<String, dynamic> plan) async {
+     final confirmed = await showDialog<bool>(
+       context: context,
+       builder: (context) => AlertDialog(
+@@ -76,59 +55,63 @@ class _PlansScreenState extends State<PlansScreen> {
+       ),
+     );
+     if (confirmed != true) return;
+-    try {
+-      await StaffApiClient.instance.delete('/plans/${plan['_id']}');
+-      _load();
+-    } on ApiError catch (e) {
+-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+-    }
++    cubit.delete(plan['_id'].toString());
+   }
+ 
+   @override
+   Widget build(BuildContext context) {
+     final c = context.colors;
+-    if (_loading && _items.isEmpty && _error == null) return const Center(child: CircularProgressIndicator());
+-    if (_error != null && _items.isEmpty) return Center(child: Text(_error!, style: TextStyle(color: c.danger)));
+-    final membership = _items.where((p) => (p as Map)['kind'] != 'pt').toList();
+-    final pt = _items.where((p) => (p as Map)['kind'] == 'pt').toList();
+-    final onSale = _items.where((p) => (p as Map)['active'] != false).length;
+-    final shown = _tab == 0 ? membership : pt;
+-    return Scaffold(
+-      floatingActionButton: FloatingActionButton.extended(
+-        heroTag: 'plans-fab',
+-        backgroundColor: RepwiseColors.lime,
+-        foregroundColor: RepwiseColors.plum,
+-        onPressed: () => _openForm(),
+-        icon: const Icon(Icons.add),
+-        label: const Text('New plan', style: TextStyle(fontWeight: FontWeight.w800)),
+-      ),
+-      body: Column(
+-        children: [
+-          if (_loading) const LinearProgressIndicator(minHeight: 2),
+-          Expanded(
+-            child: RefreshIndicator(
+-              onRefresh: _load,
+-              child: ListView(
+-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
+-                children: [
+-                  const Text('Plans', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
+-                  Text('$onSale on sale · prices include GST', style: TextStyle(color: c.muted, fontWeight: FontWeight.w600)),
+-                  const SizedBox(height: 16),
+-                  PillTabs(labels: const ['Membership', 'Personal training'], selected: _tab, onChanged: (i) => setState(() => _tab = i)),
+-                  const SizedBox(height: 16),
+-                  if (shown.isEmpty) const EmptyRow('No plans here yet.'),
+-                  ...shown.map((p) => _planCard((p as Map).cast<String, dynamic>())),
+-                ],
++    return BlocConsumer<PlansCubit, PlansState>(
++      listenWhen: (prev, next) => prev.snackbarError != next.snackbarError && next.snackbarError != null,
++      listener: (context, state) {
++        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.snackbarError!)));
++        context.read<PlansCubit>().clearSnackbarError();
++      },
++      builder: (context, state) {
++        final cubit = context.read<PlansCubit>();
++        if (state.loading && state.firstLoad) return const Center(child: CircularProgressIndicator());
++        if (state.error != null && state.firstLoad) return Center(child: Text(state.error!, style: TextStyle(color: c.danger)));
++        final membership = state.items.where((p) => (p as Map)['kind'] != 'pt').toList();
++        final pt = state.items.where((p) => (p as Map)['kind'] == 'pt').toList();
++        final onSale = state.items.where((p) => (p as Map)['active'] != false).length;
++        final shown = state.tab == 0 ? membership : pt;
++        return Scaffold(
++          floatingActionButton: FloatingActionButton.extended(
++            heroTag: 'plans-fab',
++            backgroundColor: RepwiseColors.lime,
++            foregroundColor: RepwiseColors.plum,
++            onPressed: () => _openForm(context, cubit),
++            icon: const Icon(Icons.add),
++            label: const Text('New plan', style: TextStyle(fontWeight: FontWeight.w800)),
++          ),
++          body: Column(
++            children: [
++              if (state.loading) const LinearProgressIndicator(minHeight: 2),
++              Expanded(
++                child: RefreshIndicator(
++                  onRefresh: cubit.load,
++                  child: ListView(
++                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
++                    children: [
++                      const Text('Plans', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
++                      Text('$onSale on sale · prices include GST', style: TextStyle(color: c.muted, fontWeight: FontWeight.w600)),
++                      const SizedBox(height: 16),
++                      PillTabs(labels: const ['Membership', 'Personal training'], selected: state.tab, onChanged: cubit.setTab),
++                      const SizedBox(height: 16),
++                      if (shown.isEmpty) const EmptyRow('No plans here yet.'),
++                      ...shown.map((p) => _planCard(context, c, cubit, (p as Map).cast<String, dynamic>())),
++                    ],
++                  ),
++                ),
+               ),
+-            ),
++            ],
+           ),
+-        ],
+-      ),
++        );
++      },
+     );
+   }
+ 
+-  Widget _planCard(Map<String, dynamic> p) {
+-    final c = context.colors;
++  Widget _planCard(BuildContext context, RepwiseColorSet c, PlansCubit cubit, Map<String, dynamic> p) {
+     final swatch = planColorSwatches[p['color']] ?? c.accent;
+     final active = p['active'] != false;
+     final dur = p['kind'] == 'pt' ? '${p['sessions'] ?? 0} sessions' : (p['months'] ?? 0) > 0 ? '${p['months']} months' : '${p['days']} days';
+@@ -142,7 +125,7 @@ class _PlansScreenState extends State<PlansScreen> {
+             Container(width: 6, color: swatch),
+             Expanded(
+               child: InkWell(
+-                onTap: () => _openForm(p),
++                onTap: () => _openForm(context, cubit, p),
+                 child: Padding(
+                   padding: const EdgeInsets.all(14),
+                   child: Column(
+@@ -152,7 +135,7 @@ class _PlansScreenState extends State<PlansScreen> {
+                         Expanded(child: Text(p['name']?.toString() ?? '', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: active ? c.ink : c.muted))),
+                         Text(inr(((p['price'] ?? 0) as num) / 100), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20)),
+                         PopupMenuButton<String>(
+-                          onSelected: (v) => v == 'edit' ? _openForm(p) : _delete(p),
++                          onSelected: (v) => v == 'edit' ? _openForm(context, cubit, p) : _delete(context, cubit, p),
+                           itemBuilder: (context) => const [
+                             PopupMenuItem(value: 'edit', child: Text('Edit')),
+                             PopupMenuItem(value: 'delete', child: Text('Delete')),
+diff --git a/lib/screens/staff/wallet/wallet_cubit.dart b/lib/screens/staff/wallet/wallet_cubit.dart
+new file mode 100644
+index 0000000..7fe502c
+--- /dev/null
++++ b/lib/screens/staff/wallet/wallet_cubit.dart
+@@ -0,0 +1,95 @@
++import 'package:equatable/equatable.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import '../../../core/api_error.dart';
++import '../../../core/safe_cubit.dart';
++import 'wallet_repository.dart';
++
++class WalletState extends Equatable {
++  final Map<String, dynamic> balance;
++  final List<dynamic> transactions;
++  final List<dynamic> messages;
++  final List<dynamic> packages;
++  final bool loading;
++  final bool firstLoad;
++  final bool recharging;
++  final String? error;
++  final String? snackbarError;
++
++  const WalletState({
++    this.balance = const {},
++    this.transactions = const [],
++    this.messages = const [],
++    this.packages = const [],
++    this.loading = true,
++    this.firstLoad = true,
++    this.recharging = false,
++    this.error,
++    this.snackbarError,
++  });
++
++  WalletState copyWith({
++    Map<String, dynamic>? balance,
++    List<dynamic>? transactions,
++    List<dynamic>? messages,
++    List<dynamic>? packages,
++    bool? loading,
++    bool? firstLoad,
++    bool? recharging,
++    String? error,
++    bool clearError = false,
++    String? snackbarError,
++    bool clearSnackbarError = false,
++  }) {
++    return WalletState(
++      balance: balance ?? this.balance,
++      transactions: transactions ?? this.transactions,
++      messages: messages ?? this.messages,
++      packages: packages ?? this.packages,
++      loading: loading ?? this.loading,
++      firstLoad: firstLoad ?? this.firstLoad,
++      recharging: recharging ?? this.recharging,
++      error: clearError ? null : (error ?? this.error),
++      snackbarError: clearSnackbarError ? null : (snackbarError ?? this.snackbarError),
++    );
++  }
++
++  @override
++  List<Object?> get props => [balance, transactions, messages, packages, loading, firstLoad, recharging, error, snackbarError];
++}
++
++class WalletCubit extends SafeCubit<WalletState> {
++  final WalletRepository _repo;
++  WalletCubit(this._repo) : super(const WalletState());
++
++  Future<void> load() async {
++    emit(state.copyWith(loading: true, clearError: true));
++    try {
++      final balance = await _repo.fetchBalance();
++      final txns = await _repo.fetchTransactions(page: 1);
++      final msgs = await _repo.fetchMessages(page: 1);
++      final packages = await _repo.fetchPackages();
++      emit(state.copyWith(balance: balance, transactions: txns.items, messages: msgs.items, packages: packages, loading: false, firstLoad: false));
++    } on ApiError catch (e) {
++      if (state.firstLoad) {
++        emit(state.copyWith(error: e.message, loading: false, firstLoad: false));
++      } else {
++        emit(state.copyWith(snackbarError: e.message, loading: false, firstLoad: false));
++      }
++    }
++  }
++
++  Future<String?> recharge(String packageId) async {
++    emit(state.copyWith(recharging: true));
++    try {
++      final url = await _repo.recharge(packageId);
++      return url;
++    } on ApiError catch (e) {
++      emit(state.copyWith(snackbarError: e.message));
++      return null;
++    } finally {
++      if (!isClosed) emit(state.copyWith(recharging: false));
++    }
++  }
++
++  void clearSnackbarError() => emit(state.copyWith(clearSnackbarError: true));
++}
+diff --git a/lib/screens/staff/wallet/wallet_repository.dart b/lib/screens/staff/wallet/wallet_repository.dart
+new file mode 100644
+index 0000000..ff2ad39
+--- /dev/null
++++ b/lib/screens/staff/wallet/wallet_repository.dart
+@@ -0,0 +1,29 @@
++import '../../../staff_api_client.dart';
++
++/// WhatsApp messaging credits wallet — balance, ledger, delivered-messages
++/// log, recharge packages/order. apps/api/src/routes/wallet.ts.
++class WalletRepository {
++  const WalletRepository();
++
++  Future<Map<String, dynamic>> fetchBalance() => StaffApiClient.instance.get<Map<String, dynamic>>('/wallet');
++
++  Future<({List<dynamic> items, int total})> fetchTransactions({required int page, int limit = 20}) async {
++    final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/wallet/transactions', query: {'page': page, 'limit': limit});
++    return (items: (r['items'] as List?) ?? [], total: (r['total'] as num?)?.toInt() ?? 0);
++  }
++
++  Future<({List<dynamic> items, int total})> fetchMessages({required int page, int limit = 20}) async {
++    final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/wallet/messages', query: {'page': page, 'limit': limit});
++    return (items: (r['items'] as List?) ?? [], total: (r['total'] as num?)?.toInt() ?? 0);
++  }
++
++  Future<List<dynamic>> fetchPackages() async {
++    final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/wallet/packages');
++    return (r['items'] as List?) ?? [];
++  }
++
++  Future<String?> recharge(String packageId) async {
++    final r = await StaffApiClient.instance.post<Map<String, dynamic>>('/wallet/recharge', {'packageId': packageId});
++    return r['url']?.toString();
++  }
++}
+diff --git a/lib/screens/staff/wallet/wallet_screen.dart b/lib/screens/staff/wallet/wallet_screen.dart
+new file mode 100644
+index 0000000..b3162b9
+--- /dev/null
++++ b/lib/screens/staff/wallet/wallet_screen.dart
+@@ -0,0 +1,191 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_bloc/flutter_bloc.dart';
++import 'package:url_launcher/url_launcher.dart';
++import '../../../format.dart';
++import '../../../theme.dart';
++import '../../../widgets/common.dart';
++import 'wallet_cubit.dart';
++import 'wallet_repository.dart';
++
++const _creditTypes = {'CREDIT_PURCHASE', 'FREE_GRANT', 'RELEASE', 'REFUND'};
++
++/// WhatsApp messaging credits wallet — balance, recharge, ledger, delivered
++/// messages log. Mirrors web's wallet.tsx (apps/api/src/routes/wallet.ts).
++class WalletScreen extends StatelessWidget {
++  const WalletScreen({super.key});
++
++  @override
++  Widget build(BuildContext context) {
++    return BlocProvider(
++      create: (_) => WalletCubit(const WalletRepository())..load(),
++      child: const _WalletView(),
++    );
++  }
++}
++
++class _WalletView extends StatefulWidget {
++  const _WalletView();
++  @override
++  State<_WalletView> createState() => _WalletViewState();
++}
++
++class _WalletViewState extends State<_WalletView> {
++  int _tab = 0;
++
++  Future<void> _recharge(BuildContext context, String packageId) async {
++    final cubit = context.read<WalletCubit>();
++    final url = await cubit.recharge(packageId);
++    if (url != null) await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final c = context.colors;
++    return BlocConsumer<WalletCubit, WalletState>(
++      listenWhen: (prev, next) => prev.snackbarError != next.snackbarError && next.snackbarError != null,
++      listener: (context, state) {
++        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.snackbarError!)));
++        context.read<WalletCubit>().clearSnackbarError();
++      },
++      builder: (context, state) {
++        if (state.loading && state.firstLoad) return const Scaffold(body: Center(child: CircularProgressIndicator()));
++        if (state.error != null && state.firstLoad) return Scaffold(body: Center(child: Text(state.error!, style: TextStyle(color: c.danger))));
++        final b = state.balance;
++        final lowBalance = b['status'] == 'active' && ((b['balance'] ?? 0) as num) <= ((b['lowBalanceThreshold'] ?? 0) as num) && (b['lowBalanceThreshold'] ?? 0) != 0;
++        return Scaffold(
++          appBar: AppBar(title: const Text('Wallet')),
++          body: Column(
++            children: [
++              Padding(
++                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
++                child: PillTabs(labels: const ['Overview', 'Transactions', 'Messages'], selected: _tab, onChanged: (i) => setState(() => _tab = i)),
++              ),
++              if (state.loading) const LinearProgressIndicator(minHeight: 2),
++              Expanded(
++                child: IndexedStack(
++                  index: _tab,
++                  children: [
++                    _overview(context, c, state, b, lowBalance),
++                    _transactions(c, state.transactions),
++                    _messages(c, state.messages),
++                  ],
++                ),
++              ),
++            ],
++          ),
++        );
++      },
++    );
++  }
++
++  Widget _overview(BuildContext context, RepwiseColorSet c, WalletState state, Map<String, dynamic> b, bool lowBalance) {
++    final cubit = context.read<WalletCubit>();
++    return RefreshIndicator(
++      onRefresh: cubit.load,
++      child: ListView(
++        padding: const EdgeInsets.all(16),
++        children: [
++          GradientHeroCard(
++            child: Column(
++              crossAxisAlignment: CrossAxisAlignment.start,
++              children: [
++                Row(children: [
++                  const Expanded(child: Text('CREDIT BALANCE', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 12, letterSpacing: 0.5))),
++                  if (b['status'] == 'suspended') const StatusBadge(label: 'Suspended', tone: BadgeTone.due),
++                ]),
++                const SizedBox(height: 8),
++                Text('${b['balance'] ?? 0}', style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900)),
++                const SizedBox(height: 8),
++                Text('${b['usedThisMonth'] ?? 0} used this month · ${b['messagesDelivered'] ?? 0} messages delivered', style: const TextStyle(color: Colors.white70, fontSize: 13)),
++              ],
++            ),
++          ),
++          if (lowBalance)
++            Padding(
++              padding: const EdgeInsets.only(top: 12),
++              child: Container(
++                width: double.infinity,
++                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
++                decoration: BoxDecoration(color: c.warnSoft, borderRadius: BorderRadius.circular(RepwiseRadius.sm)),
++                child: Text('Low balance — recharge soon to avoid interrupted WhatsApp sends.', style: TextStyle(color: c.warn, fontSize: 13)),
++              ),
++            ),
++          const SizedBox(height: 20),
++          Text('Recharge packages', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
++          const SizedBox(height: 8),
++          if (state.packages.isEmpty)
++            const EmptyRow('No packages available.')
++          else
++            ...state.packages.map((p) {
++              final m = (p as Map).cast<String, dynamic>();
++              return Container(
++                margin: const EdgeInsets.only(bottom: 8),
++                padding: const EdgeInsets.all(14),
++                decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(RepwiseRadius.md), border: Border.all(color: c.line)),
++                child: Row(children: [
++                  Expanded(
++                    child: Column(
++                      crossAxisAlignment: CrossAxisAlignment.start,
++                      children: [
++                        Text(m['name']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
++                        Text('${m['credits']} credits', style: TextStyle(color: c.muted, fontSize: 12.5)),
++                      ],
++                    ),
++                  ),
++                  Text(inr(((m['price'] ?? 0) as num) / 100), style: const TextStyle(fontWeight: FontWeight.w800)),
++                  const SizedBox(width: 10),
++                  ElevatedButton(
++                    onPressed: state.recharging ? null : () => _recharge(context, m['_id'].toString()),
++                    child: const Text('Recharge'),
++                  ),
++                ]),
++              );
++            }),
++        ],
++      ),
++    );
++  }
++
++  Widget _transactions(RepwiseColorSet c, List<dynamic> items) {
++    if (items.isEmpty) return const Center(child: EmptyRow('No transactions yet.'));
++    return ListView(
++      padding: const EdgeInsets.all(16),
++      children: items.map((e) {
++        final m = (e as Map).cast<String, dynamic>();
++        final type = m['type']?.toString() ?? '';
++        final isCredit = _creditTypes.contains(type);
++        return Container(
++          margin: const EdgeInsets.only(bottom: 8),
++          decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(RepwiseRadius.md), border: Border.all(color: c.line)),
++          child: ListTile(
++            title: Text(type.replaceAll('_', ' '), style: const TextStyle(fontWeight: FontWeight.w700)),
++            subtitle: Text('${m['description'] ?? ''} · ${formatDate(m['createdAt'] as String?)}'),
++            trailing: Text(
++              '${isCredit ? '+' : '−'}${m['credits'] ?? 0}',
++              style: TextStyle(fontWeight: FontWeight.w800, color: isCredit ? c.ok : c.danger),
++            ),
++          ),
++        );
++      }).toList(),
++    );
++  }
++
++  Widget _messages(RepwiseColorSet c, List<dynamic> items) {
++    if (items.isEmpty) return const Center(child: EmptyRow('No messages yet.'));
++    return ListView(
++      padding: const EdgeInsets.all(16),
++      children: items.map((e) {
++        final m = (e as Map).cast<String, dynamic>();
++        return Container(
++          margin: const EdgeInsets.only(bottom: 8),
++          decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(RepwiseRadius.md), border: Border.all(color: c.line)),
++          child: ListTile(
++            title: Text(m['templateName']?.toString() ?? m['kind']?.toString() ?? 'Message', style: const TextStyle(fontWeight: FontWeight.w700)),
++            subtitle: Text(formatDate(m['createdAt'] as String?)),
++            trailing: StatusBadge.fromStatus(m['status']?.toString() ?? ''),
++          ),
++        );
++      }).toList(),
++    );
++  }
++}
+diff --git a/test/screens/staff/leads/leads_cubit_test.dart b/test/screens/staff/leads/leads_cubit_test.dart
+new file mode 100644
+index 0000000..6019c3a
+--- /dev/null
++++ b/test/screens/staff/leads/leads_cubit_test.dart
+@@ -0,0 +1,101 @@
++import 'package:bloc_test/bloc_test.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mocktail/mocktail.dart';
++import 'package:repwise_member/core/api_error.dart';
++import 'package:repwise_member/screens/staff/leads/leads_cubit.dart';
++import 'package:repwise_member/screens/staff/leads/leads_repository.dart';
++
++class MockLeadsRepository extends Mock implements LeadsRepository {}
++
++void main() {
++  late MockLeadsRepository repo;
++  setUp(() => repo = MockLeadsRepository());
++
++  group('LeadsCubit.load', () {
++    blocTest<LeadsCubit, LeadsState>(
++      'success populates items and referrals',
++      setUp: () {
++        when(() => repo.fetchList(q: any(named: 'q'), from: any(named: 'from'), to: any(named: 'to'))).thenAnswer((_) async => [
++              {'_id': '1', 'name': 'A', 'stage': 'new'},
++            ]);
++        when(() => repo.fetchReferrals()).thenAnswer((_) async => []);
++      },
++      build: () => LeadsCubit(repo),
++      act: (cubit) => cubit.load(),
++      verify: (cubit) {
++        expect(cubit.state.items.length, 1);
++        expect(cubit.state.firstLoad, false);
++      },
++    );
++
++    blocTest<LeadsCubit, LeadsState>(
++      'first load failure sets blocking error',
++      setUp: () => when(() => repo.fetchList(q: any(named: 'q'), from: any(named: 'from'), to: any(named: 'to'))).thenThrow(ApiError('network_error', 'Could not reach the server.')),
++      build: () => LeadsCubit(repo),
++      act: (cubit) => cubit.load(),
++      verify: (cubit) => expect(cubit.state.error, 'Could not reach the server.'),
++    );
++  });
++
++  group('LeadsCubit.moveStage', () {
++    blocTest<LeadsCubit, LeadsState>(
++      'success updates the lead stage in place (new map instance)',
++      setUp: () {
++        when(() => repo.fetchList(q: any(named: 'q'), from: any(named: 'from'), to: any(named: 'to'))).thenAnswer((_) async => [
++              {'_id': 'L1', 'name': 'A', 'stage': 'new'},
++            ]);
++        when(() => repo.fetchReferrals()).thenAnswer((_) async => []);
++        when(() => repo.updateStage('L1', 'contacted')).thenAnswer((_) async {});
++      },
++      build: () => LeadsCubit(repo),
++      act: (cubit) async {
++        await cubit.load();
++        await cubit.moveStage('L1', 'contacted');
++      },
++      verify: (cubit) {
++        expect((cubit.state.items.first as Map)['stage'], 'contacted');
++        expect(cubit.state.snackbarError, isNull);
++      },
++    );
++
++    blocTest<LeadsCubit, LeadsState>(
++      'failure rolls back to the previous stage and sets snackbarError',
++      setUp: () {
++        when(() => repo.fetchList(q: any(named: 'q'), from: any(named: 'from'), to: any(named: 'to'))).thenAnswer((_) async => [
++              {'_id': 'L1', 'name': 'A', 'stage': 'new'},
++            ]);
++        when(() => repo.fetchReferrals()).thenAnswer((_) async => []);
++        when(() => repo.updateStage('L1', 'contacted')).thenThrow(ApiError('server_error', 'Could not move lead.'));
++      },
++      build: () => LeadsCubit(repo),
++      act: (cubit) async {
++        await cubit.load();
++        await cubit.moveStage('L1', 'contacted');
++      },
++      verify: (cubit) {
++        expect((cubit.state.items.first as Map)['stage'], 'new', reason: 'must roll back on failure');
++        expect(cubit.state.snackbarError, 'Could not move lead.');
++      },
++    );
++
++    blocTest<LeadsCubit, LeadsState>(
++      'unknown lead id is a no-op',
++      build: () => LeadsCubit(repo),
++      act: (cubit) => cubit.moveStage('missing', 'contacted'),
++      expect: () => [],
++      verify: (cubit) => verifyNever(() => repo.updateStage(any(), any())),
++    );
++  });
++
++  group('LeadsCubit.setFilter', () {
++    blocTest<LeadsCubit, LeadsState>(
++      'updates filter without re-fetching',
++      build: () => LeadsCubit(repo),
++      act: (cubit) => cubit.setFilter('won'),
++      verify: (cubit) {
++        expect(cubit.state.filter, 'won');
++        verifyNever(() => repo.fetchList(q: any(named: 'q'), from: any(named: 'from'), to: any(named: 'to')));
++      },
++    );
++  });
++}
+diff --git a/test/screens/staff/leads/leads_screen_widget_test.dart b/test/screens/staff/leads/leads_screen_widget_test.dart
+new file mode 100644
+index 0000000..be5e902
+--- /dev/null
++++ b/test/screens/staff/leads/leads_screen_widget_test.dart
+@@ -0,0 +1,82 @@
++import 'dart:async';
++
++import 'package:flutter/material.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mocktail/mocktail.dart';
++import 'package:repwise_member/core/api_error.dart';
++import 'package:repwise_member/screens/staff/leads/leads_repository.dart';
++import 'package:repwise_member/screens/staff/leads/leads_screen.dart';
++
++class MockLeadsRepository extends Mock implements LeadsRepository {}
++
++// Same pre-existing debug-only ListTile/DecoratedBox ink assertion covered in
++// equipment_screen_widget_test.dart — swallow it here too.
++void _ignoreListTileInkAssertion(WidgetTester tester) {
++  final e = tester.takeException();
++  if (e != null && !e.toString().contains('ListTile background color or ink splashes may be invisible')) throw e;
++}
++
++void main() {
++  late MockLeadsRepository repo;
++
++  final lead = {'_id': 'l1', 'name': 'Asha Rao', 'phone': '9876543210', 'stage': 'new'};
++
++  setUp(() {
++    repo = MockLeadsRepository();
++    when(() => repo.fetchList(q: any(named: 'q'), from: any(named: 'from'), to: any(named: 'to'))).thenAnswer((_) async => [Map<String, dynamic>.from(lead)]);
++    when(() => repo.fetchReferrals()).thenAnswer((_) async => []);
++  });
++
++  // Narrow (phone) layout path in LeadsScreen triggers below width 700 — set
++  // the actual test view size rather than just wrapping in a SizedBox, since
++  // the root view otherwise imposes its own (800x600 default) constraints.
++  void setNarrowView(WidgetTester tester) {
++    tester.view.physicalSize = const Size(480, 900);
++    tester.view.devicePixelRatio = 1.0;
++    addTearDown(tester.view.resetPhysicalSize);
++    addTearDown(tester.view.resetDevicePixelRatio);
++  }
++
++  Widget harness() => MaterialApp(home: LeadsScreen(repository: repo));
++
++  testWidgets('optimistic stage move updates the UI before the PATCH resolves, and keeps it on success', (tester) async {
++    setNarrowView(tester);
++    final gate = Completer<void>();
++    when(() => repo.updateStage('l1', 'contacted')).thenAnswer((_) => gate.future);
++
++    await tester.pumpWidget(harness());
++    await tester.pumpAndSettle();
++    _ignoreListTileInkAssertion(tester);
++
++    // Default filter chip is "New" — the lead card with its next-stage action is visible.
++    expect(find.text('Mark contacted'), findsOneWidget);
++
++    await tester.tap(find.text('Mark contacted'));
++    await tester.pump(); // optimistic emit happens synchronously before the awaited PATCH
++
++    // Card list is filtered to stage == 'new'; the lead already shows as moved,
++    // so it drops out of the "New" filter immediately, before the PATCH resolves.
++    expect(find.text('Mark contacted'), findsNothing);
++
++    gate.complete();
++    await tester.pumpAndSettle();
++    _ignoreListTileInkAssertion(tester);
++    expect(find.text('Mark contacted'), findsNothing);
++  });
++
++  testWidgets('a failed PATCH rolls the optimistic move back and surfaces the error', (tester) async {
++    setNarrowView(tester);
++    when(() => repo.updateStage('l1', 'contacted')).thenThrow(ApiError('conflict', 'Could not update stage.'));
++
++    await tester.pumpWidget(harness());
++    await tester.pumpAndSettle();
++    _ignoreListTileInkAssertion(tester);
++
++    await tester.tap(find.text('Mark contacted'));
++    await tester.pumpAndSettle();
++    _ignoreListTileInkAssertion(tester);
++
++    expect(find.text('Mark contacted'), findsOneWidget);
++    expect(find.text('Could not update stage.'), findsOneWidget);
++  });
++}
+diff --git a/test/screens/staff/members/member_detail_cubit_test.dart b/test/screens/staff/members/member_detail_cubit_test.dart
+new file mode 100644
+index 0000000..ca62eaa
+--- /dev/null
++++ b/test/screens/staff/members/member_detail_cubit_test.dart
+@@ -0,0 +1,94 @@
++import 'package:bloc_test/bloc_test.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mocktail/mocktail.dart';
++import 'package:repwise_member/core/api_error.dart';
++import 'package:repwise_member/screens/staff/members/member_detail_cubit.dart';
++import 'package:repwise_member/screens/staff/members/member_detail_repository.dart';
++
++class MockMemberDetailRepository extends Mock implements MemberDetailRepository {}
++
++void main() {
++  late MockMemberDetailRepository repo;
++  setUp(() => repo = MockMemberDetailRepository());
++
++  group('MemberDetailCubit.load', () {
++    blocTest<MemberDetailCubit, MemberDetailState>(
++      'success populates data, clears error',
++      setUp: () => when(() => repo.fetchOne('m1')).thenAnswer((_) async => {
++            'member': {'name': 'Priya'},
++          }),
++      build: () => MemberDetailCubit(repo, 'm1'),
++      act: (cubit) => cubit.load(),
++      verify: (cubit) {
++        expect(cubit.state.data, isNotNull);
++        expect(cubit.state.error, isNull);
++      },
++    );
++
++    blocTest<MemberDetailCubit, MemberDetailState>(
++      'failure before any data sets blocking error',
++      setUp: () => when(() => repo.fetchOne('m1')).thenThrow(ApiError('not_found', 'Member not found.')),
++      build: () => MemberDetailCubit(repo, 'm1'),
++      act: (cubit) => cubit.load(),
++      verify: (cubit) {
++        expect(cubit.state.error, 'Member not found.');
++        expect(cubit.state.snackbarError, isNull);
++      },
++    );
++
++    blocTest<MemberDetailCubit, MemberDetailState>(
++      'failure after data already loaded sets snackbarError, keeps data',
++      build: () => MemberDetailCubit(repo, 'm1'),
++      act: (cubit) async {
++        when(() => repo.fetchOne('m1')).thenAnswer((_) async => {
++              'member': {'name': 'Priya'},
++            });
++        await cubit.load();
++        when(() => repo.fetchOne('m1')).thenThrow(ApiError('server_error', 'Something went wrong.'));
++        await cubit.load();
++      },
++      verify: (cubit) {
++        expect(cubit.state.snackbarError, 'Something went wrong.');
++        expect(cubit.state.data, isNotNull);
++      },
++    );
++  });
++
++  group('MemberDetailCubit actions', () {
++    blocTest<MemberDetailCubit, MemberDetailState>(
++      'resetPin marks changed and stores the new PIN',
++      setUp: () => when(() => repo.resetPin('m1')).thenAnswer((_) async => '4821'),
++      build: () => MemberDetailCubit(repo, 'm1'),
++      act: (cubit) => cubit.resetPin(),
++      verify: (cubit) {
++        expect(cubit.state.changed, true);
++        expect(cubit.state.newPin, '4821');
++      },
++    );
++
++    blocTest<MemberDetailCubit, MemberDetailState>(
++      'archive success marks changed and returns true',
++      setUp: () => when(() => repo.archive('m1', 'left the city')).thenAnswer((_) async {}),
++      build: () => MemberDetailCubit(repo, 'm1'),
++      verify: (cubit) {},
++      act: (cubit) async {
++        final ok = await cubit.archive('left the city');
++        expect(ok, true);
++      },
++    );
++
++    blocTest<MemberDetailCubit, MemberDetailState>(
++      'archive failure sets snackbarError and returns false, does not mark changed',
++      setUp: () => when(() => repo.archive('m1', 'x')).thenThrow(ApiError('server_error', 'Could not archive.')),
++      build: () => MemberDetailCubit(repo, 'm1'),
++      act: (cubit) async {
++        final ok = await cubit.archive('x');
++        expect(ok, false);
++      },
++      verify: (cubit) {
++        expect(cubit.state.snackbarError, 'Could not archive.');
++        expect(cubit.state.changed, false);
++      },
++    );
++  });
++}
+diff --git a/test/screens/staff/members_cubit_test.dart b/test/screens/staff/members_cubit_test.dart
+new file mode 100644
+index 0000000..dc27ff4
+--- /dev/null
++++ b/test/screens/staff/members_cubit_test.dart
+@@ -0,0 +1,150 @@
++import 'package:bloc_test/bloc_test.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mocktail/mocktail.dart';
++import 'package:repwise_member/core/api_error.dart';
++import 'package:repwise_member/screens/staff/members_cubit.dart';
++import 'package:repwise_member/screens/staff/members_repository.dart';
++
++class MockMembersRepository extends Mock implements MembersRepository {}
++
++void main() {
++  late MockMembersRepository repo;
++  setUp(() => repo = MockMembersRepository());
++
++  void stubList(Map<String, dynamic> Function(Invocation) answer) {
++    when(() => repo.fetchList(
++          q: any(named: 'q'),
++          status: any(named: 'status'),
++          sort: any(named: 'sort'),
++          from: any(named: 'from'),
++          to: any(named: 'to'),
++          page: any(named: 'page'),
++        )).thenAnswer((i) async => answer(i));
++  }
++
++  group('MembersCubit.load', () {
++    blocTest<MembersCubit, MembersState>(
++      'first load success populates items/counts/total',
++      setUp: () => stubList((_) => {
++            'items': [
++              {'_id': '1', 'name': 'A'},
++            ],
++            'counts': {'active': 1},
++            'total': 1,
++          }),
++      build: () => MembersCubit(repo),
++      act: (cubit) => cubit.load(),
++      verify: (cubit) {
++        expect(cubit.state.items.length, 1);
++        expect(cubit.state.total, 1);
++        expect(cubit.state.firstLoad, false);
++        expect(cubit.state.error, isNull);
++      },
++    );
++
++    blocTest<MembersCubit, MembersState>(
++      'first load failure sets blocking error',
++      setUp: () => when(() => repo.fetchList(q: any(named: 'q'), status: any(named: 'status'), sort: any(named: 'sort'), from: any(named: 'from'), to: any(named: 'to'), page: any(named: 'page')))
++          .thenThrow(ApiError('network_error', 'Could not reach the server.')),
++      build: () => MembersCubit(repo),
++      act: (cubit) => cubit.load(),
++      verify: (cubit) {
++        expect(cubit.state.error, 'Could not reach the server.');
++        expect(cubit.state.snackbarError, isNull);
++      },
++    );
++  });
++
++  group('MembersCubit filters', () {
++    setUp(() => stubList((_) => {'items': [], 'counts': {}, 'total': 0}));
++
++    blocTest<MembersCubit, MembersState>(
++      'setStatus updates status and reloads',
++      build: () => MembersCubit(repo),
++      act: (cubit) => cubit.setStatus('archived'),
++      verify: (cubit) {
++        verify(() => repo.fetchList(q: any(named: 'q'), status: 'archived', sort: any(named: 'sort'), from: any(named: 'from'), to: any(named: 'to'), page: 1)).called(1);
++        expect(cubit.state.status, 'archived');
++      },
++    );
++
++    blocTest<MembersCubit, MembersState>(
++      'setSort updates sort and reloads',
++      build: () => MembersCubit(repo),
++      act: (cubit) => cubit.setSort('due'),
++      verify: (cubit) {
++        verify(() => repo.fetchList(q: any(named: 'q'), status: any(named: 'status'), sort: 'due', from: any(named: 'from'), to: any(named: 'to'), page: 1)).called(1);
++      },
++    );
++
++    blocTest<MembersCubit, MembersState>(
++      'setJoinRange sets from/to and reloads',
++      build: () => MembersCubit(repo),
++      act: (cubit) => cubit.setJoinRange('2026-01-01', '2026-01-31'),
++      verify: (cubit) {
++        expect(cubit.state.joinFrom, '2026-01-01');
++        expect(cubit.state.joinTo, '2026-01-31');
++      },
++    );
++  });
++
++  group('MembersCubit selection', () {
++    setUp(() => stubList((_) => {'items': [], 'counts': {}, 'total': 0}));
++
++    blocTest<MembersCubit, MembersState>(
++      'toggleSelecting flips mode and clears selection',
++      build: () => MembersCubit(repo),
++      act: (cubit) {
++        cubit.toggleSelecting();
++        cubit.toggleSelected('m1');
++        cubit.toggleSelecting();
++      },
++      verify: (cubit) {
++        expect(cubit.state.selecting, false);
++        expect(cubit.state.selected, isEmpty);
++      },
++    );
++
++    blocTest<MembersCubit, MembersState>(
++      'toggleSelected adds then removes an id',
++      build: () => MembersCubit(repo),
++      act: (cubit) {
++        cubit.toggleSelected('m1');
++        cubit.toggleSelected('m1');
++      },
++      expect: () => [
++        isA<MembersState>().having((s) => s.selected, 'selected', {'m1'}),
++        isA<MembersState>().having((s) => s.selected, 'selected', <String>{}),
++      ],
++    );
++
++    blocTest<MembersCubit, MembersState>(
++      'bulkArchive clears selection and reloads on success',
++      setUp: () => when(() => repo.archiveBulk(any(), any(), any())).thenAnswer((_) async {}),
++      build: () => MembersCubit(repo),
++      act: (cubit) async {
++        cubit.toggleSelected('m1');
++        await cubit.bulkArchive(true, 'cleanup');
++      },
++      verify: (cubit) {
++        expect(cubit.state.selecting, false);
++        expect(cubit.state.selected, isEmpty);
++        verify(() => repo.archiveBulk(['m1'], true, 'cleanup')).called(1);
++      },
++    );
++
++    blocTest<MembersCubit, MembersState>(
++      'bulkDelete surfaces a toast with the deleted count',
++      setUp: () => when(() => repo.deleteBulk(any(), any())).thenAnswer((_) async => 2),
++      build: () => MembersCubit(repo),
++      act: (cubit) async {
++        cubit.toggleSelected('m1');
++        cubit.toggleSelected('m2');
++        await cubit.bulkDelete('no longer a member');
++      },
++      verify: (cubit) {
++        expect(cubit.state.toast, 'Deleted 2 member(s).');
++      },
++    );
++  });
++}
+diff --git a/test/screens/staff/plans/plans_cubit_test.dart b/test/screens/staff/plans/plans_cubit_test.dart
+new file mode 100644
+index 0000000..be8ab64
+--- /dev/null
++++ b/test/screens/staff/plans/plans_cubit_test.dart
+@@ -0,0 +1,66 @@
++import 'package:bloc_test/bloc_test.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:mocktail/mocktail.dart';
++import 'package:repwise_member/core/api_error.dart';
++import 'package:repwise_member/screens/staff/plans/plans_cubit.dart';
++import 'package:repwise_member/screens/staff/plans/plans_repository.dart';
++
++class MockPlansRepository extends Mock implements PlansRepository {}
++
++void main() {
++  late MockPlansRepository repo;
++  setUp(() => repo = MockPlansRepository());
++
++  blocTest<PlansCubit, PlansState>(
++    'load success populates items',
++    setUp: () => when(() => repo.fetchList()).thenAnswer((_) async => [
++          {'_id': '1', 'kind': 'pt'},
++        ]),
++    build: () => PlansCubit(repo),
++    act: (cubit) => cubit.load(),
++    verify: (cubit) => expect(cubit.state.items.length, 1),
++  );
++
++  blocTest<PlansCubit, PlansState>(
++    'first load failure sets blocking error',
++    setUp: () => when(() => repo.fetchList()).thenThrow(ApiError('network_error', 'Could not reach the server.')),
++    build: () => PlansCubit(repo),
++    act: (cubit) => cubit.load(),
++    verify: (cubit) => expect(cubit.state.error, 'Could not reach the server.'),
++  );
++
++  blocTest<PlansCubit, PlansState>(
++    'setTab updates tab without re-fetching',
++    build: () => PlansCubit(repo),
++    act: (cubit) => cubit.setTab(1),
++    verify: (cubit) {
++      expect(cubit.state.tab, 1);
++      verifyNever(() => repo.fetchList());
++    },
++  );
++
++  blocTest<PlansCubit, PlansState>(
++    'delete success reloads the list',
++    setUp: () {
++      when(() => repo.delete('p1')).thenAnswer((_) async {});
++      when(() => repo.fetchList()).thenAnswer((_) async => []);
++    },
++    build: () => PlansCubit(repo),
++    act: (cubit) async {
++      final ok = await cubit.delete('p1');
++      expect(ok, true);
++    },
++    verify: (cubit) => verify(() => repo.fetchList()).called(1),
++  );
++
++  blocTest<PlansCubit, PlansState>(
++    'delete failure sets snackbarError and returns false',
++    setUp: () => when(() => repo.delete('p1')).thenThrow(ApiError('conflict', 'Plan already sold.')),
++    build: () => PlansCubit(repo),
++    act: (cubit) async {
++      final ok = await cubit.delete('p1');
++      expect(ok, false);
++    },
++    verify: (cubit) => expect(cubit.state.snackbarError, 'Plan already sold.'),
++  );
++}

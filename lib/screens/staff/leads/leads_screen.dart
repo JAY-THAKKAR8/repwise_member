@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../../../core/api_error.dart';
 import '../../../format.dart';
-import '../../../staff_api_client.dart';
 import '../../../theme.dart';
 import '../../../widgets/common.dart';
 import '../members/admission_screen.dart';
 import 'add_lead_sheet.dart';
 import 'lead_detail_sheet.dart';
+import 'leads_cubit.dart';
+import 'leads_repository.dart';
 
 const leadStages = ['new', 'contacted', 'trial', 'won', 'lost'];
 const leadStageLabels = {'new': 'New', 'contacted': 'Contacted', 'trial': 'Trial', 'won': 'Joined', 'lost': 'Lost'};
@@ -19,120 +20,111 @@ const _nextStage = {'new': 'contacted', 'contacted': 'trial'};
 /// "Top referrers" and "This month" panels, matching the mockup pack exactly
 /// for each breakpoint. Backed by leads.ts; 'won' can't be set by PATCH — the
 /// "Mark joined" action on a trial card opens admission with leadId instead.
-class LeadsScreen extends StatefulWidget {
-  const LeadsScreen({super.key});
+/// Bloc/Cubit-converted.
+class LeadsScreen extends StatelessWidget {
+  // Overridable only so widget tests can inject a mock repository instead of
+  // hitting StaffApiClient; production call sites never pass this.
+  final LeadsRepository repository;
+  const LeadsScreen({super.key, this.repository = const LeadsRepository()});
+
   @override
-  State<LeadsScreen> createState() => _LeadsScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => LeadsCubit(repository)..load(),
+      child: const _LeadsView(),
+    );
+  }
 }
 
-class _LeadsScreenState extends State<LeadsScreen> {
-  List<dynamic> _items = [];
-  List<dynamic> _referrals = [];
-  String _filter = 'new';
-  String? _error;
-  bool _loading = true;
+class _LeadsView extends StatelessWidget {
+  const _LeadsView();
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    if (!mounted) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/leads');
-      final ref = await StaffApiClient.instance.get<Map<String, dynamic>>('/leads/referrals');
-      if (mounted) {
-        setState(() {
-          _items = (r['items'] as List?) ?? [];
-          _referrals = (ref['items'] as List?) ?? [];
-        });
-      }
-    } on ApiError catch (e) {
-      if (!mounted) return;
-      if (_items.isEmpty) {
-        setState(() => _error = e.message);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _moveStage(Map<String, dynamic> lead, String stage) async {
-    final prevStage = lead['stage'];
-    setState(() => lead['stage'] = stage);
-    try {
-      await StaffApiClient.instance.patch('/leads/${lead['_id']}', {'stage': stage});
-    } on ApiError catch (e) {
-      setState(() => lead['stage'] = prevStage);
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    }
-  }
-
-  Future<void> _advance(Map<String, dynamic> lead) async {
+  Future<void> _advance(BuildContext context, Map<String, dynamic> lead) async {
+    final cubit = context.read<LeadsCubit>();
     final stage = lead['stage']?.toString();
     if (stage == 'trial') {
       await Navigator.of(context).push(MaterialPageRoute(builder: (_) => AdmissionScreen(leadId: lead['_id'].toString(), prefillName: lead['name']?.toString(), prefillPhone: lead['phone']?.toString())));
-      _load();
+      cubit.load();
       return;
     }
     final next = _nextStage[stage];
-    if (next != null) await _moveStage(lead, next);
+    if (next != null) await cubit.moveStage(lead['_id'].toString(), next);
   }
+
+  String _relativeDay(String iso) {
+    final d = DateTime.tryParse(iso);
+    if (d == null) return iso;
+    final today = DateTime.now();
+    final diff = DateTime(d.year, d.month, d.day).difference(DateTime(today.year, today.month, today.day)).inDays;
+    if (diff == 0) return 'Today';
+    if (diff == 1) return 'Tomorrow';
+    if (diff < 0) return 'Overdue';
+    if (diff < 7) return const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][d.weekday - 1];
+    return formatDate(iso);
+  }
+
+  String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1).replaceAll('-', ' ');
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    if (_loading && _items.isEmpty && _error == null) return const Center(child: CircularProgressIndicator());
-    if (_error != null && _items.isEmpty) return Center(child: Text(_error!, style: TextStyle(color: c.danger)));
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final isWide = constraints.maxWidth >= 700;
-        return Scaffold(
-          floatingActionButton: FloatingActionButton.extended(
-            heroTag: 'leads-fab',
-            backgroundColor: RepwiseColors.lime,
-            foregroundColor: RepwiseColors.plum,
-            onPressed: () async {
-              final added = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const AddLeadSheet()));
-              if (added == true) _load();
-            },
-            icon: const Icon(Icons.add),
-            label: const Text('Add enquiry', style: TextStyle(fontWeight: FontWeight.w800)),
-          ),
-          body: RefreshIndicator(onRefresh: _load, child: isWide ? _wideBody(context) : _narrowBody(context)),
+    return BlocConsumer<LeadsCubit, LeadsState>(
+      listenWhen: (prev, next) => prev.snackbarError != next.snackbarError && next.snackbarError != null,
+      listener: (context, state) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.snackbarError!)));
+        context.read<LeadsCubit>().clearSnackbarError();
+      },
+      builder: (context, state) {
+        final cubit = context.read<LeadsCubit>();
+        if (state.loading && state.firstLoad) return const Center(child: CircularProgressIndicator());
+        if (state.error != null && state.firstLoad) return Center(child: Text(state.error!, style: TextStyle(color: c.danger)));
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final isWide = constraints.maxWidth >= 700;
+            return Scaffold(
+              floatingActionButton: FloatingActionButton.extended(
+                heroTag: 'leads-fab',
+                backgroundColor: RepwiseColors.lime,
+                foregroundColor: RepwiseColors.plum,
+                onPressed: () async {
+                  final added = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => const AddLeadSheet()));
+                  if (added == true) cubit.load();
+                },
+                icon: const Icon(Icons.add),
+                label: const Text('Add enquiry', style: TextStyle(fontWeight: FontWeight.w800)),
+              ),
+              body: RefreshIndicator(onRefresh: cubit.load, child: isWide ? _wideBody(context, c, state, cubit) : _narrowBody(context, c, state, cubit)),
+            );
+          },
         );
       },
     );
   }
 
-  Widget _narrowBody(BuildContext context) {
-    final c = context.colors;
-    final openCount = _items.where((l) => (l as Map)['stage'] != 'won' && l['stage'] != 'lost').length;
-    final trialsToday = _items.where((l) => (l as Map)['stage'] == 'trial').length;
-    final filtered = _items.where((l) => (l as Map)['stage'] == _filter).toList();
+  Widget _narrowBody(BuildContext context, RepwiseColorSet c, LeadsState state, LeadsCubit cubit) {
+    final openCount = state.items.where((l) => (l as Map)['stage'] != 'won' && l['stage'] != 'lost').length;
+    final trialsToday = state.items.where((l) => (l as Map)['stage'] == 'trial').length;
+    final filtered = state.items.where((l) => (l as Map)['stage'] == state.filter).toList();
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
       children: [
         const Text('Leads', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
         Text('$openCount open · $trialsToday trials today', style: TextStyle(color: c.muted, fontWeight: FontWeight.w600)),
         const SizedBox(height: 16),
-        const TextField(decoration: InputDecoration(hintText: 'Search by name, phone or code', prefixIcon: Icon(Icons.search))),
+        TextField(
+          decoration: const InputDecoration(hintText: 'Search by name, phone or code', prefixIcon: Icon(Icons.search)),
+          onChanged: cubit.setSearch,
+        ),
+        const SizedBox(height: 8),
+        DateRangeButton(from: state.from, to: state.to, onChanged: (r) => cubit.setDateRange(r.from, r.to)),
         const SizedBox(height: 12),
         SizedBox(
           height: 44,
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: ['new', 'contacted', 'trial', 'won'].map((s) {
-              final count = _items.where((l) => (l as Map)['stage'] == s).length;
-              final selected = _filter == s;
+              final count = state.items.where((l) => (l as Map)['stage'] == s).length;
+              final selected = state.filter == s;
               return Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: ChoiceChip(
@@ -141,7 +133,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
                   showCheckmark: false,
                   selectedColor: RepwiseColors.plum,
                   labelStyle: TextStyle(color: selected ? Colors.white : c.ink, fontWeight: FontWeight.w700),
-                  onSelected: (_) => setState(() => _filter = s),
+                  onSelected: (_) => cubit.setFilter(s),
                 ),
               );
             }).toList(),
@@ -149,13 +141,12 @@ class _LeadsScreenState extends State<LeadsScreen> {
         ),
         const SizedBox(height: 16),
         if (filtered.isEmpty) const EmptyRow('Nothing here.'),
-        ...filtered.map((l) => _leadCard(context, (l as Map).cast<String, dynamic>())),
+        ...filtered.map((l) => _leadCard(context, c, cubit, (l as Map).cast<String, dynamic>())),
       ],
     );
   }
 
-  Widget _leadCard(BuildContext context, Map<String, dynamic> lead) {
-    final c = context.colors;
+  Widget _leadCard(BuildContext context, RepwiseColorSet c, LeadsCubit cubit, Map<String, dynamic> lead) {
     final notes = (lead['notes'] as List?) ?? [];
     final lastNote = notes.isNotEmpty ? (notes.last as Map)['text']?.toString() : null;
     final referredBy = (lead['referredBy'] as Map?)?['name']?.toString();
@@ -171,7 +162,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
           GestureDetector(
             onTap: () async {
               final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => LeadDetailSheet(lead: lead)));
-              if (changed == true) _load();
+              if (changed == true) cubit.load();
             },
             child: Row(
               children: [
@@ -207,7 +198,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
             Expanded(child: OutlinedButton.icon(onPressed: () => launchUrl(Uri.parse('https://wa.me/91${lead['phone']}'), mode: LaunchMode.externalApplication), icon: Icon(Icons.chat_outlined, size: 16, color: c.ok), label: const Text('WhatsApp'))),
             if (nextLabel != null) ...[
               const SizedBox(width: 8),
-              Expanded(child: ElevatedButton(onPressed: () => _advance(lead), child: Text(nextLabel))),
+              Expanded(child: ElevatedButton(onPressed: () => _advance(context, lead), child: Text(nextLabel))),
             ],
           ]),
         ],
@@ -215,42 +206,37 @@ class _LeadsScreenState extends State<LeadsScreen> {
     );
   }
 
-  String _relativeDay(String iso) {
-    final d = DateTime.tryParse(iso);
-    if (d == null) return iso;
-    final today = DateTime.now();
-    final diff = DateTime(d.year, d.month, d.day).difference(DateTime(today.year, today.month, today.day)).inDays;
-    if (diff == 0) return 'Today';
-    if (diff == 1) return 'Tomorrow';
-    if (diff < 0) return 'Overdue';
-    if (diff < 7) return const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][d.weekday - 1];
-    return formatDate(iso);
-  }
-
-  String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1).replaceAll('-', ' ');
-
-  Widget _wideBody(BuildContext context) {
-    final totalThisMonth = _items.length;
-    final joined = _items.where((l) => (l as Map)['stage'] == 'won').length;
+  Widget _wideBody(BuildContext context, RepwiseColorSet c, LeadsState state, LeadsCubit cubit) {
+    final totalThisMonth = state.items.length;
+    final joined = state.items.where((l) => (l as Map)['stage'] == 'won').length;
     final conversion = totalThisMonth == 0 ? 0 : (joined / totalThisMonth * 100).round();
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const TextField(decoration: InputDecoration(hintText: 'Search by name, phone or code', prefixIcon: Icon(Icons.search))),
+          Row(children: [
+            Expanded(
+              child: TextField(
+                decoration: const InputDecoration(hintText: 'Search by name, phone or code', prefixIcon: Icon(Icons.search)),
+                onChanged: cubit.setSearch,
+              ),
+            ),
+            const SizedBox(width: 10),
+            DateRangeButton(from: state.from, to: state.to, onChanged: (r) => cubit.setDateRange(r.from, r.to)),
+          ]),
           const SizedBox(height: 16),
           SizedBox(
             height: 560,
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: leadStages.map((stage) => _column(stage)).toList()),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: leadStages.map((stage) => _column(context, c, state, cubit, stage)).toList()),
             ),
           ),
           const SizedBox(height: 16),
           LayoutBuilder(builder: (context, c2) {
             final twoCol = c2.maxWidth >= 600;
-            final panels = [_referrersPanel(context), _thisMonthPanel(context, totalThisMonth, joined, conversion)];
+            final panels = [_referrersPanel(c, state), _thisMonthPanel(c, totalThisMonth, joined, conversion)];
             return twoCol ? Row(children: [Expanded(child: panels[0]), const SizedBox(width: 16), Expanded(child: panels[1])]) : Column(children: [panels[0], const SizedBox(height: 16), panels[1]]);
           }),
         ],
@@ -258,8 +244,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
     );
   }
 
-  Widget _referrersPanel(BuildContext context) {
-    final c = context.colors;
+  Widget _referrersPanel(RepwiseColorSet c, LeadsState state) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(RepwiseRadius.md), border: Border.all(color: c.line)),
@@ -268,8 +253,8 @@ class _LeadsScreenState extends State<LeadsScreen> {
         children: [
           const Text('Top referrers', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
-          if (_referrals.isEmpty) const EmptyRow('No referrals yet.'),
-          ..._referrals.take(5).map((r) {
+          if (state.referrals.isEmpty) const EmptyRow('No referrals yet.'),
+          ...state.referrals.take(5).map((r) {
             final row = (r as Map).cast<String, dynamic>();
             final member = (row['member'] as Map?)?.cast<String, dynamic>();
             return ListTile(
@@ -284,8 +269,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
     );
   }
 
-  Widget _thisMonthPanel(BuildContext context, int enquiries, int joined, int conversion) {
-    final c = context.colors;
+  Widget _thisMonthPanel(RepwiseColorSet c, int enquiries, int joined, int conversion) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(RepwiseRadius.md), border: Border.all(color: c.line)),
@@ -316,15 +300,14 @@ class _LeadsScreenState extends State<LeadsScreen> {
         ],
       );
 
-  Widget _column(String stage) {
-    final c = context.colors;
-    final items = _items.where((l) => (l as Map)['stage'] == stage).toList();
+  Widget _column(BuildContext context, RepwiseColorSet c, LeadsState state, LeadsCubit cubit, String stage) {
+    final items = state.items.where((l) => (l as Map)['stage'] == stage).toList();
     final acceptsDrop = stage != 'won';
     return SizedBox(
       width: 260,
       child: DragTarget<Map<String, dynamic>>(
         onWillAcceptWithDetails: (details) => acceptsDrop && details.data['stage'] != stage,
-        onAcceptWithDetails: (details) => _moveStage(details.data, stage),
+        onAcceptWithDetails: (details) => cubit.moveStage(details.data['_id'].toString(), stage),
         builder: (context, candidate, rejected) => Container(
           margin: const EdgeInsets.only(right: 8),
           decoration: BoxDecoration(
@@ -341,7 +324,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
                   CircleAvatar(radius: 11, backgroundColor: c.surface, child: Text('${items.length}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700))),
                 ]),
               ),
-              ...items.map((l) => _kanbanCard((l as Map).cast<String, dynamic>())),
+              ...items.map((l) => _kanbanCard(context, c, cubit, (l as Map).cast<String, dynamic>())),
               Container(
                 margin: const EdgeInsets.all(8),
                 padding: const EdgeInsets.symmetric(vertical: 16),
@@ -355,8 +338,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
     );
   }
 
-  Widget _kanbanCard(Map<String, dynamic> lead) {
-    final c = context.colors;
+  Widget _kanbanCard(BuildContext context, RepwiseColorSet c, LeadsCubit cubit, Map<String, dynamic> lead) {
     final followUp = lead['followUpOn']?.toString();
     final referredBy = (lead['referredBy'] as Map?)?['name']?.toString();
     final child = Container(
@@ -397,7 +379,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
     final tappable = GestureDetector(
       onTap: () async {
         final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => LeadDetailSheet(lead: lead)));
-        if (changed == true) _load();
+        if (changed == true) cubit.load();
       },
       child: child,
     );

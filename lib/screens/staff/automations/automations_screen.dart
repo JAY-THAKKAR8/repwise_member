@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../../../core/api_error.dart';
-import '../../../staff_api_client.dart';
 import '../../../theme.dart';
 import '../../../widgets/common.dart';
+import 'automations_cubit.dart';
+import 'automations_repository.dart';
+import 'outbox_cubit.dart';
 
 const _ruleIcons = {
   'welcome-invoice': Icons.person_add_alt_1,
@@ -21,144 +23,119 @@ const _ruleIcons = {
 /// hero with a connected pill, PillTabs (Auto-sends/Outbox/Templates), rule
 /// rows with an icon chip + toggle. Message wording/templates are Repwise's
 /// own platform-level config, not editable here (matches the web). Backed by
-/// admin.ts /automations, /automations/run, /messages.
-class AutomationsScreen extends StatefulWidget {
+/// admin.ts /automations, /automations/run, /messages. Bloc/Cubit-converted.
+class AutomationsScreen extends StatelessWidget {
   const AutomationsScreen({super.key});
+
   @override
-  State<AutomationsScreen> createState() => _AutomationsScreenState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => AutomationsCubit(const AutomationsRepository())..load(),
+      child: const _AutomationsView(),
+    );
+  }
 }
 
-class _AutomationsScreenState extends State<AutomationsScreen> {
-  int _tab = 0;
-  List<dynamic> _rules = [];
-  bool _whatsappConnected = false;
-  String? _error;
-  bool _loading = true;
-  bool _running = false;
-
-  Future<void> _runNow() async {
-    setState(() => _running = true);
-    try {
-      final r = await StaffApiClient.instance.post<Map<String, dynamic>>('/automations/run');
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Queued ${r['queued'] ?? 0} message(s)')));
-    } on ApiError catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    } finally {
-      if (mounted) setState(() => _running = false);
-    }
-  }
-
+class _AutomationsView extends StatefulWidget {
+  const _AutomationsView();
   @override
-  void initState() {
-    super.initState();
-    _load();
-  }
+  State<_AutomationsView> createState() => _AutomationsViewState();
+}
 
-  Future<void> _load() async {
-    try {
-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/automations');
-      if (mounted) {
-        setState(() {
-          _rules = (r['rules'] as List?) ?? [];
-          _whatsappConnected = r['whatsappConnected'] == true;
-        });
-      }
-    } on ApiError catch (e) {
-      if (!mounted) return;
-      if (_rules.isEmpty) {
-        setState(() => _error = e.message);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-      }
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _toggle(Map<String, dynamic> rule, bool enabled) async {
-    setState(() => rule['enabled'] = enabled);
-    try {
-      await StaffApiClient.instance.patch('/automations/${rule['key']}', {'enabled': enabled});
-    } on ApiError catch (e) {
-      setState(() => rule['enabled'] = !enabled);
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    }
-  }
+class _AutomationsViewState extends State<_AutomationsView> {
+  int _tab = 0;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    if (_loading && _rules.isEmpty && _error == null) return const Center(child: CircularProgressIndicator());
-    if (_error != null && _rules.isEmpty) return Center(child: Text(_error!, style: TextStyle(color: c.danger)));
-    final sentToday = _rules.fold<int>(0, (s, r) => s + (((r as Map)['last30'] ?? 0) as int));
-    return Scaffold(
-      floatingActionButton: _tab == 0
-          ? FloatingActionButton.extended(
-              heroTag: 'automations-fab',
-              onPressed: _running ? null : _runNow,
-              icon: _running ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.play_arrow),
-              label: Text(_running ? 'Running…' : 'Run now'),
-            )
-          : null,
-      body: Column(
-        children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return BlocConsumer<AutomationsCubit, AutomationsState>(
+      listenWhen: (prev, next) => (prev.snackbarError != next.snackbarError && next.snackbarError != null) || (prev.toast != next.toast && next.toast != null),
+      listener: (context, state) {
+        final cubit = context.read<AutomationsCubit>();
+        if (state.snackbarError != null) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.snackbarError!)));
+          cubit.clearSnackbarError();
+        }
+        if (state.toast != null) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.toast!)));
+          cubit.clearToast();
+        }
+      },
+      builder: (context, state) {
+        final cubit = context.read<AutomationsCubit>();
+        if (state.loading && state.rules.isEmpty && state.error == null) return const Center(child: CircularProgressIndicator());
+        if (state.error != null && state.rules.isEmpty) return Center(child: Text(state.error!, style: TextStyle(color: c.danger)));
+        final sentToday = state.rules.fold<int>(0, (s, r) => s + (((r as Map)['last30'] ?? 0) as int));
+        return Scaffold(
+          floatingActionButton: _tab == 0
+              ? FloatingActionButton.extended(
+                  heroTag: 'automations-fab',
+                  onPressed: state.running ? null : cubit.runNow,
+                  icon: state.running ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.play_arrow),
+                  label: Text(state.running ? 'Running…' : 'Run now'),
+                )
+              : null,
+          body: Column(
             children: [
-              const Text('Automations', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
-              Text('Messages that send themselves', style: TextStyle(color: c.muted, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 16),
-              GradientHeroCard(
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(children: [
-                      const Expanded(child: Text('WHATSAPP BUSINESS API', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 12, letterSpacing: 0.5))),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(color: RepwiseColors.lime, borderRadius: BorderRadius.circular(999)),
-                        child: Text(_whatsappConnected ? 'Connected' : 'Not connected', style: const TextStyle(color: RepwiseColors.plum, fontWeight: FontWeight.w800, fontSize: 12)),
+                    const Text('Automations', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
+                    Text('Messages that send themselves', style: TextStyle(color: c.muted, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 16),
+                    GradientHeroCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(children: [
+                            const Expanded(child: Text('WHATSAPP BUSINESS API', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.w700, fontSize: 12, letterSpacing: 0.5))),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(color: RepwiseColors.lime, borderRadius: BorderRadius.circular(999)),
+                              child: Text(state.whatsappConnected ? 'Connected' : 'Not connected', style: const TextStyle(color: RepwiseColors.plum, fontWeight: FontWeight.w800, fontSize: 12)),
+                            ),
+                          ]),
+                          const SizedBox(height: 10),
+                          Row(children: [
+                            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text('$sentToday', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
+                              const Text('sent recently', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                            ]),
+                            const SizedBox(width: 28),
+                            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text('${state.rules.where((r) => (r as Map)['enabled'] == true).length}', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
+                              const Text('rules active', style: TextStyle(color: Colors.white70, fontSize: 12)),
+                            ]),
+                          ]),
+                        ],
                       ),
-                    ]),
-                    const SizedBox(height: 10),
-                    Row(children: [
-                      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('$sentToday', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
-                        const Text('sent recently', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      ]),
-                      const SizedBox(width: 28),
-                      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('${_rules.where((r) => (r as Map)['enabled'] == true).length}', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
-                        const Text('rules active', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      ]),
-                    ]),
+                    ),
+                    const SizedBox(height: 16),
+                    PillTabs(labels: const ['Auto-sends', 'Outbox', 'Templates'], selected: _tab, onChanged: (i) => setState(() => _tab = i)),
+                    const SizedBox(height: 8),
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
-              PillTabs(labels: const ['Auto-sends', 'Outbox', 'Templates'], selected: _tab, onChanged: (i) => setState(() => _tab = i)),
-              const SizedBox(height: 8),
+              Expanded(
+                child: switch (_tab) {
+                  0 => _RulesList(rules: state.rules, onToggle: cubit.toggleRule, onRefresh: cubit.load),
+                  1 => const _OutboxTab(),
+                  _ => Center(child: Text('Message wording and templates are managed by Repwise.', style: TextStyle(color: c.muted), textAlign: TextAlign.center)),
+                },
+              ),
             ],
           ),
-        ),
-        Expanded(
-          child: switch (_tab) {
-            0 => _RulesList(rules: _rules, onToggle: _toggle, onRefresh: _load),
-            1 => const _OutboxTab(),
-            _ => Center(child: Text('Message wording and templates are managed by Repwise.', style: TextStyle(color: c.muted), textAlign: TextAlign.center)),
-          },
-        ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
 
 class _RulesList extends StatelessWidget {
   final List<dynamic> rules;
-  final void Function(Map<String, dynamic>, bool) onToggle;
+  final void Function(String key, bool enabled) onToggle;
   final Future<void> Function() onRefresh;
   const _RulesList({required this.rules, required this.onToggle, required this.onRefresh});
 
@@ -189,7 +166,7 @@ class _RulesList extends StatelessWidget {
                 ),
               ),
               isThreeLine: true,
-              trailing: Switch(value: enabled, onChanged: (v) => onToggle(m, v)),
+              trailing: Switch(value: enabled, onChanged: (v) => onToggle(m['key'].toString(), v)),
             ),
           );
         }).toList(),
@@ -198,106 +175,84 @@ class _RulesList extends StatelessWidget {
   }
 }
 
-class _OutboxTab extends StatefulWidget {
+class _OutboxTab extends StatelessWidget {
   const _OutboxTab();
+
   @override
-  State<_OutboxTab> createState() => _OutboxTabState();
+  Widget build(BuildContext context) {
+    return BlocProvider(
+      create: (_) => OutboxCubit(const AutomationsRepository())..load(),
+      child: const _OutboxView(),
+    );
+  }
 }
 
-class _OutboxTabState extends State<_OutboxTab> {
-  List<dynamic> _items = [];
-  String _status = 'ready';
-  String? _error;
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    if (!mounted) return;
-    setState(() => _loading = true);
-    try {
-      final r = await StaffApiClient.instance.get<Map<String, dynamic>>('/messages', query: {'status': _status});
-      if (mounted) setState(() => _items = (r['items'] as List?) ?? []);
-    } on ApiError catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _act(Map<String, dynamic> msg, String status) async {
-    try {
-      await StaffApiClient.instance.post('/messages/${msg['_id']}', {'status': status});
-      _load();
-    } on ApiError catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    }
-  }
+class _OutboxView extends StatelessWidget {
+  const _OutboxView();
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: ['ready', 'sent', 'failed', 'all'].map((s) {
-                final selected = _status == s;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8, bottom: 8),
-                  child: ChoiceChip(
-                    label: Text(s),
-                    selected: selected,
-                    onSelected: (_) {
-                      setState(() => _status = s);
-                      _load();
-                    },
-                  ),
-                );
-              }).toList(),
+    return BlocConsumer<OutboxCubit, OutboxState>(
+      listenWhen: (prev, next) => prev.snackbarError != next.snackbarError && next.snackbarError != null,
+      listener: (context, state) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(state.snackbarError!)));
+        context.read<OutboxCubit>().clearSnackbarError();
+      },
+      builder: (context, state) {
+        final cubit = context.read<OutboxCubit>();
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: ['ready', 'sent', 'failed', 'all'].map((s) {
+                    final selected = state.status == s;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8, bottom: 8),
+                      child: ChoiceChip(label: Text(s), selected: selected, onSelected: (_) => cubit.setStatus(s)),
+                    );
+                  }).toList(),
+                ),
+              ),
             ),
-          ),
-        ),
-        Expanded(
-          child: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : _error != null
-                  ? Center(child: Text(_error!, style: TextStyle(color: c.danger)))
-                  : RefreshIndicator(
-                      onRefresh: _load,
-                      child: ListView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        itemCount: _items.isEmpty ? 1 : _items.length,
-                        itemBuilder: (context, i) {
-                          if (_items.isEmpty) return const EmptyRow('Nothing here.');
-                          final m = (_items[i] as Map).cast<String, dynamic>();
-                          final link = m['link']?.toString();
-                          return ListTile(
-                            title: Text(m['to']?.toString() ?? ''),
-                            subtitle: Text(m['body']?.toString() ?? '', maxLines: 2, overflow: TextOverflow.ellipsis),
-                            trailing: m['status'] == 'ready'
-                                ? Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (link != null) IconButton(icon: const Icon(Icons.open_in_new), onPressed: () => launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication)),
-                                      IconButton(icon: const Icon(Icons.check), onPressed: () => _act(m, 'sent')),
-                                      IconButton(icon: const Icon(Icons.close), onPressed: () => _act(m, 'skipped')),
-                                    ],
-                                  )
-                                : Text(m['status']?.toString() ?? ''),
-                          );
-                        },
-                      ),
-                    ),
-        ),
-      ],
+            Expanded(
+              child: state.loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : state.error != null
+                      ? Center(child: Text(state.error!, style: TextStyle(color: c.danger)))
+                      : RefreshIndicator(
+                          onRefresh: cubit.load,
+                          child: ListView.builder(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            itemCount: state.items.isEmpty ? 1 : state.items.length,
+                            itemBuilder: (context, i) {
+                              if (state.items.isEmpty) return const EmptyRow('Nothing here.');
+                              final m = (state.items[i] as Map).cast<String, dynamic>();
+                              final link = m['link']?.toString();
+                              return ListTile(
+                                title: Text(m['to']?.toString() ?? ''),
+                                subtitle: Text(m['body']?.toString() ?? '', maxLines: 2, overflow: TextOverflow.ellipsis),
+                                trailing: m['status'] == 'ready'
+                                    ? Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (link != null) IconButton(icon: const Icon(Icons.open_in_new), onPressed: () => launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication)),
+                                          IconButton(icon: const Icon(Icons.check), onPressed: () => cubit.act(m['_id'].toString(), 'sent')),
+                                          IconButton(icon: const Icon(Icons.close), onPressed: () => cubit.act(m['_id'].toString(), 'skipped')),
+                                        ],
+                                      )
+                                    : Text(m['status']?.toString() ?? ''),
+                              );
+                            },
+                          ),
+                        ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

@@ -6,19 +6,29 @@ import '../../../theme.dart';
 import '../../../widgets/common.dart';
 import '../../login_screen.dart';
 import '../automations/automations_screen.dart';
+import '../care_plans/care_plans_screen.dart';
+import '../classes/classes_screen.dart';
 import '../checkin/kiosk_screen.dart';
 import '../equipment/equipment_screen.dart';
 import '../expenses/expenses_screen.dart';
+import '../inventory/inventory_screen.dart';
 import '../leads/leads_screen.dart';
+import '../macro_plans/macro_plans_screen.dart';
+import '../payroll/my_payroll_screen.dart';
+import '../payroll/payroll_admin_screen.dart';
 import '../plans/plans_screen.dart';
 import '../reports/reports_screen.dart';
+import '../wallet/wallet_screen.dart';
 import '../settings/appearance_tab.dart';
 import '../settings/audit_tab.dart';
+import '../settings/billing_tab.dart';
 import '../settings/branches_tab.dart';
 import '../settings/desk_rules_tab.dart';
 import '../settings/gym_settings_tab.dart';
+import '../settings/import_tab.dart';
 import '../settings/security_tab.dart';
 import '../settings/staff_tab.dart';
+import '../settings/whatsapp_tab.dart';
 import '../staff_session.dart';
 
 class _Link {
@@ -27,7 +37,11 @@ class _Link {
   final String? subtitle;
   final IconData icon;
   final Widget Function() build;
-  _Link({required this.perm, required this.label, this.subtitle, required this.icon, required this.build});
+  // True for screens that already supply their own Scaffold+AppBar (e.g.
+  // ReportsScreen, for its export action) — wrapping those in another
+  // Scaffold+AppBar here would double the header.
+  final bool ownChrome;
+  _Link({required this.perm, required this.label, this.subtitle, required this.icon, required this.build, this.ownChrome = false});
 }
 
 /// Full "More" page — mirrors the mockup exactly: dark profile hero, a
@@ -37,21 +51,32 @@ class MoreScreen extends StatelessWidget {
   const MoreScreen({super.key});
 
   List<_Link> _grid() => [
+        _Link(perm: 'classes.read', label: 'Classes', icon: Icons.event_outlined, build: () => const ClassesScreen(), ownChrome: true),
         _Link(perm: 'leads.write', label: 'Leads', icon: Icons.contact_phone_outlined, build: () => const LeadsScreen()),
         _Link(perm: 'members.read', label: 'Plans', icon: Icons.layers_outlined, build: () => const PlansScreen()),
         _Link(perm: 'expenses.read', label: 'Expenses', icon: Icons.account_balance_wallet_outlined, build: () => const ExpensesScreen()),
         _Link(perm: 'equipment.read', label: 'Equipment', icon: Icons.fitness_center_outlined, build: () => const EquipmentScreen()),
-        _Link(perm: 'reports.read', label: 'Reports', icon: Icons.bar_chart_outlined, build: () => const ReportsScreen()),
+        _Link(perm: 'inventory.read', label: 'Inventory', icon: Icons.inventory_2_outlined, build: () => const InventoryScreen(), ownChrome: true),
+        _Link(perm: 'reports.read', label: 'Reports', icon: Icons.bar_chart_outlined, build: () => const ReportsScreen(), ownChrome: true),
         _Link(perm: 'automations.manage', label: 'Automations', icon: Icons.bolt_outlined, build: () => const AutomationsScreen()),
+        _Link(perm: 'carePlans.read', label: 'Diet plans', icon: Icons.restaurant_outlined, build: () => const CarePlansScreen(kind: 'diet', title: 'Diet plans'), ownChrome: true),
+        _Link(perm: 'carePlans.read', label: 'Workout plans', icon: Icons.sports_gymnastics_outlined, build: () => const CarePlansScreen(kind: 'workout', title: 'Workout plans'), ownChrome: true),
+        _Link(perm: 'dietplans.read', label: 'Macro plans', icon: Icons.local_dining_outlined, build: () => const MacroPlansScreen(), ownChrome: true),
+        _Link(perm: 'payroll.read', label: 'Payroll', icon: Icons.payments_outlined, build: () => const PayrollAdminScreen(), ownChrome: true),
         _Link(perm: 'checkin.do', label: 'Kiosk', icon: Icons.tablet_mac_outlined, build: () => const KioskScreen()),
+        _Link(perm: '', label: 'My payday', icon: Icons.access_time_outlined, build: () => const MyPayrollScreen(), ownChrome: true),
+        _Link(perm: 'wallet.read', label: 'Wallet', icon: Icons.account_balance_wallet_outlined, build: () => const WalletScreen(), ownChrome: true),
       ];
 
   List<_Link> _settingsRows() => [
         _Link(perm: 'settings.write', label: 'Gym & GST', subtitle: 'Name, address, tax details', icon: Icons.storefront_outlined, build: () => const GymSettingsTab()),
+        _Link(perm: 'settings.write', label: 'WhatsApp templates', subtitle: 'Welcome, PIN, payment and plan-reminder wording', icon: Icons.chat_outlined, build: () => const WhatsappTab()),
         _Link(perm: '', label: 'Branches', subtitle: 'Locations this gym runs at', icon: Icons.store_mall_directory_outlined, build: () => const BranchesTab()),
+        _Link(perm: '', label: 'Billing', subtitle: 'Subscription, payment history', icon: Icons.receipt_long_outlined, build: () => const BillingTab()),
         _Link(perm: 'settings.write', label: 'Front desk rules', subtitle: 'Check-in, dues, kiosk PIN', icon: Icons.door_front_door_outlined, build: () => const DeskRulesTab()),
         _Link(perm: 'staff.manage', label: 'Staff & roles', subtitle: 'Who can sign in and what they can do', icon: Icons.badge_outlined, build: () => const StaffTab()),
         _Link(perm: 'audit.read', label: 'Audit log', subtitle: 'Every change, who and when', icon: Icons.history, build: () => const AuditTab()),
+        _Link(perm: 'members.write', label: 'Import members', subtitle: 'Bring your register across from a CSV', icon: Icons.upload_file_outlined, build: () => const ImportTab()),
         _Link(perm: '', label: 'Security', subtitle: 'Password, two-step sign-in', icon: Icons.lock_outline, build: () => const SecurityTab()),
         _Link(perm: '', label: 'Appearance', subtitle: 'Light, dark or system theme', icon: Icons.palette_outlined, build: () => const AppearanceTab()),
       ];
@@ -153,7 +178,7 @@ class MoreScreen extends StatelessWidget {
       borderRadius: BorderRadius.circular(RepwiseRadius.md),
       child: InkWell(
         borderRadius: BorderRadius.circular(RepwiseRadius.md),
-        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => Scaffold(appBar: AppBar(title: Text(l.label)), body: l.build()))),
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => l.ownChrome ? l.build() : Scaffold(appBar: AppBar(title: Text(l.label)), body: l.build()))),
         child: Container(
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(RepwiseRadius.md), border: Border.all(color: c.line)),
           child: Column(

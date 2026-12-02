@@ -62,4 +62,12 @@ class ApiClient {
     await _ensureReady();
     await _jar!.deleteAll();
   }
+
+  /// Cookies this client holds for [uri] — used to hand the signed-in member session's
+  /// rw_member_session cookie to the embedded live-view WebView (same JWT, same backend,
+  /// just presented on the web app's own origin instead of the API's).
+  Future<List<Cookie>> cookiesFor(Uri uri) async {
+    await _ensureReady();
+    return _jar!.loadForRequest(uri);
+  }
 }

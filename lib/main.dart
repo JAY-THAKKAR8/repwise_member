@@ -9,6 +9,10 @@ import 'screens/home_shell.dart';
 import 'screens/staff/staff_home_shell.dart';
 import 'screens/staff/staff_session.dart';
 
+/// Lets StaffApiClient force a navigation back to the login screen on a 401
+/// (session expired/revoked) without needing a BuildContext of its own.
+final rootNavigatorKey = GlobalKey<NavigatorState>();
+
 /// Android's default stretch-overscroll indicator visibly warps rounded-corner
 /// cards and buttons near the scroll edge mid-gesture. Plain clamping scrolling
 /// (no stretch, no glow) keeps every card's corners and button shapes stable.
@@ -34,6 +38,7 @@ class RepwiseMemberApp extends StatelessWidget {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: AppThemeMode.instance.mode,
       builder: (context, mode, _) => MaterialApp(
+        navigatorKey: rootNavigatorKey,
         title: 'Repwise',
         debugShowCheckedModeBanner: false,
         scrollBehavior: _NoStretchScrollBehavior(),
